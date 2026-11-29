@@ -34,13 +34,25 @@ const EVENT_LABEL: Record<string, string> = {
   config_changed: 'WorkBeat settings edited', duplicate_device_id: 'Possible duplicate computer',
   synthetic_input: 'Activity from software, not a person',
 };
-export const alertLabel = (type: string) => EVENT_LABEL[type] ?? type.replace(/_/g, ' ');
+// config_changed by detail.reason, the admin's configReason map (A22, A23; name-alerts-by-reason).
+const REASON_LABEL: Record<string, string> = {
+  uninstall_attempt: 'Uninstall tried without the token', uninstalled: 'Uninstalled with the token', service_stopped: 'WorkBeat service stopped',
+  service_deleted: 'WorkBeat service removed', service_key_changed: 'WorkBeat service changed', service_disabled: 'WorkBeat service disabled',
+  app_removed: 'WorkBeat file deleted', config_file: 'WorkBeat settings edited', store_reset: 'WorkBeat data deleted',
+  browser_policy_changed: 'Browser blocking changed', firewall_filters_removed: 'Website blocking removed', sip_disabled: 'Mac protection turned off',
+};
+export const alertLabel = (type: string, detail?: Record<string, unknown> | null) => {
+  const reason = type === 'config_changed' ? detail?.reason : undefined;
+  if (typeof reason === 'string' && Object.hasOwn(REASON_LABEL, reason)) return REASON_LABEL[reason];
+  return EVENT_LABEL[type] ?? type.replace(/_/g, ' ');
+};
 // "26 Nov 2026, 1:13 PM" in the company's time zone.
 export const alertTime = (d: Date, timeZone: string) =>
   new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
     .format(new Date(d)).replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
-export const alertLine = (t: { event_type: string; hostname: string | null; employee: string | null; occurred_at: Date }, timeZone: string) =>
-  `• ${alertLabel(t.event_type)} on ${t.hostname ?? 'a computer'}${t.employee ? ` (${t.employee})` : ''}, ${alertTime(t.occurred_at, timeZone)}`;
+type AlertRow = { event_type: string; detail?: Record<string, unknown> | null; hostname: string | null; employee: string | null; occurred_at: Date };
+export const alertLine = (t: AlertRow, timeZone: string) =>
+  `• ${alertLabel(t.event_type, t.detail)} on ${t.hostname ?? 'a computer'}${t.employee ? ` (${t.employee})` : ''}, ${alertTime(t.occurred_at, timeZone)}`;
 // Slack reads <…> as links and mentions (<!channel>); host names come from the agent, so escape them.
 const slackEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -66,13 +78,13 @@ async function postSlack(blob: Buffer, text: string) {
 // Query inside the tenant transaction; call the returned send after commit. Hourly/daily: alert-digest.ts.
 export async function tamperAlert(c: Q, eventId: string) {
   const { rows: [t] } = await c.query(
-    `SELECT t.company_id, t.hostname, t.event_type, t.occurred_at, co.timezone, co.slack_webhook_ciphertext AS slack, e.name AS employee
+    `SELECT t.company_id, t.hostname, t.event_type, t.detail, t.occurred_at, co.timezone, co.slack_webhook_ciphertext AS slack, e.name AS employee
        FROM tamper_events t JOIN companies co ON co.id = t.company_id
        LEFT JOIN devices d ON d.id = t.device_id LEFT JOIN employees e ON e.id = d.employee_id
       WHERE t.id = $1 AND co.alert_email ->> 'delivery' = 'instant' AND co.alert_email -> 'types' ? t.event_type`, [eventId]);
   if (!t) return () => {};
   const to = await recipients(c, t.company_id);
   return () => mailAlerts(to, 'WorkBeat alert: Tamper detected', [
-    `Event: ${alertLabel(t.event_type)}`, `Employee: ${t.employee ?? 'Unknown'}`, `Computer: ${t.hostname ?? 'Unknown'}`, `Time: ${alertTime(t.occurred_at, t.timezone)} (${t.timezone})`,
+    `Event: ${alertLabel(t.event_type, t.detail)}`, `Employee: ${t.employee ?? 'Unknown'}`, `Computer: ${t.hostname ?? 'Unknown'}`, `Time: ${alertTime(t.occurred_at, t.timezone)} (${t.timezone})`,
   ], t.slack);
 }

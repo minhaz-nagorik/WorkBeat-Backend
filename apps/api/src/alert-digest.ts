@@ -21,7 +21,7 @@ export async function alertDigestJob(tx: JobTx, rows: Rows) {
     const sends: (() => void)[] = [];
     for (const co of due) {
       const { rows: ev } = await c.query(
-        `SELECT t.hostname, t.event_type, t.occurred_at, e.name AS employee FROM tamper_events t
+        `SELECT t.hostname, t.event_type, t.detail, t.occurred_at, e.name AS employee FROM tamper_events t
            LEFT JOIN devices d ON d.id = t.device_id LEFT JOIN employees e ON e.id = d.employee_id
           WHERE t.company_id = $1 AND t.received_at > $2 AND t.received_at <= now() AND $3::jsonb ? t.event_type
           ORDER BY t.occurred_at LIMIT $4`, [co.id, co.since, JSON.stringify(co.types), MAX_LINES + 1]);
