@@ -30,7 +30,7 @@ async function withPresence(c: Tx, rows: any[]) {
         AND CASE WHEN d.last_input_at IS NOT NULL
                  THEN d.last_input_at >= d.last_heartbeat_at - make_interval(secs => co.idle_threshold_seconds)
                  ELSE EXISTS (SELECT 1 FROM activity_buckets b WHERE b.company_id = d.company_id AND b.device_id = d.id
-                               AND b.bucket_start > now() - make_interval(mins => $2) AND b.active_samples > 0) END`,
+                               AND b.bucket_start > now() - make_interval(mins => $2) AND b.active_samples > b.synthetic_samples) END`,
     [ids, BUCKET_LOOKBACK_MINUTES],
   );
   const active = new Set(act.map((a) => a.id));

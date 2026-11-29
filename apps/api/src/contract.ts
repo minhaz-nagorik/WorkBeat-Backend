@@ -18,6 +18,9 @@ export const LIMITS = {
   releasedUploadDays: 7, // D45
   releasedUploadUntilHours: 24, // D38
   duplicateHeartbeatMinutes: 15, // D46
+  // B37: a bucket with this many software-only samples (90 s of 10 min) or unattributed samples raises synthetic_input.
+  syntheticAlertSamples: 3,
+  unattributedAlertSamples: 3,
   // Per minute. Agents: heartbeat 1/5 min, policy 1/30 min, batch 1/10 min — far below.
   ratePerDeviceKey: 120,
   // Portal session (Bearer): a page loads many reports at once. 600 keeps one session under about
@@ -121,9 +124,23 @@ const urlVisit = z.object({
   visited_at: time,
   duration_seconds: nonneg,
 });
+// Where a bucket's active input came from (B37, macOS agent ADR 0022). Optional; an invalid one is
+// read as absent, never a refusal of the batch.
+const inputOrigin = z
+  .object({
+    measured_samples: nonneg,
+    synthetic_samples: nonneg,
+    unattributed_samples: nonneg,
+    synthetic_sources: z.array(z.object({ source: z.string().min(1).max(256), events: nonneg })).max(10).default([]),
+  })
+  .refine((o) => o.synthetic_samples + o.unattributed_samples <= o.measured_samples);
 const bucket = z
-  .object({ bucket_start: time, active_samples: nonneg, total_samples: nonneg })
-  .refine((b) => b.active_samples <= b.total_samples, { message: 'active_samples > total_samples', path: ['active_samples'] });
+  .object({ bucket_start: time, active_samples: nonneg, total_samples: nonneg, input_origin: inputOrigin.optional().catch(undefined) })
+  .refine((b) => b.active_samples <= b.total_samples, { message: 'active_samples > total_samples', path: ['active_samples'] })
+  .transform(({ input_origin, ...b }) => ({
+    ...b,
+    input_origin: input_origin && input_origin.measured_samples <= b.active_samples ? input_origin : undefined, // only active samples are measured
+  }));
 const idle = z
   .object({ session_user: sessionUser, started_at: time, ended_at: time })
   .refine((s) => s.ended_at >= s.started_at, { message: 'ended_at before started_at', path: ['ended_at'] });
@@ -145,7 +162,7 @@ export const screenshotBody = z.object({
 
 export const tamperBody = z.object({
   id: z.string().uuid(),
-  // offline and duplicate_device_id are backend-only (D46) → enum failure → 422.
+  // offline, duplicate_device_id and synthetic_input are backend-only (D46, B37) → enum failure → 422.
   event_type: z.enum(['process_restart', 'hosts_modified', 'config_changed', 'clock_tampered', 'permission_revoked']),
   detail: z
     .unknown()

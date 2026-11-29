@@ -59,13 +59,15 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
   agents' offline store: app session (`session_user`, `bundle_id`, `app_name`, `process_name`,
   `window_title`, `started_at`, `ended_at`, `duration_seconds`, `clock_flag`), URL visit
   (`session_user`, `browser`, `url`, `domain`, `visited_at`, `duration_seconds`), activity bucket
-  (`bucket_start`, `active_samples`, `total_samples`), idle interval (`session_user`, `started_at`,
+  (`bucket_start`, `active_samples`, `total_samples`, and optionally `input_origin`:
+  `measured_samples`, `synthetic_samples`, `unattributed_samples`, `synthetic_sources` of at most 10
+  `{source, events}`; an invalid one is ignored, never refused, B37), idle interval (`session_user`, `started_at`,
   `ended_at`). Times are Unix milliseconds, UTC. **Response:** accepted counts and
   `dropped_out_of_window` (B7).
 - **Tamper event:** `id`, `event_type` (`process_restart`, `hosts_modified`, `config_changed`,
   `clock_tampered`, `permission_revoked`), `detail`, `occurred_at`, `repeat_count`. The agents
-  never send `offline` or `duplicate_device_id`: the backend writes `duplicate_device_id`, and
-  `offline` is not a tamper event (B34). Both get `422`.
+  never send `offline`, `duplicate_device_id` or `synthetic_input`: the backend writes
+  `duplicate_device_id` and `synthetic_input` (B37), and `offline` is not a tamper event (B34). All get `422`.
 
 ## Policy events
 

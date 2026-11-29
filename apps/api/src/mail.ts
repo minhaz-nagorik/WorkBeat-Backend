@@ -32,6 +32,7 @@ const EVENT_LABEL: Record<string, string> = {
   hosts_modified: 'Website blocking changed', offline: 'Computer offline', process_restart: 'WorkBeat was closed',
   permission_revoked: 'Permission turned off', clock_tampered: 'Computer clock changed',
   config_changed: 'WorkBeat settings edited', duplicate_device_id: 'Possible duplicate computer',
+  synthetic_input: 'Activity from software, not a person',
 };
 export const alertLabel = (type: string) => EVENT_LABEL[type] ?? type.replace(/_/g, ' ');
 // "26 Nov 2026, 1:13 PM" in the company's time zone.

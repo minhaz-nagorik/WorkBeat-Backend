@@ -11,7 +11,7 @@ import { Storage } from '../storage';
 import { clearSummaries } from '../usage';
 import { isBareHost } from './policy.controller';
 
-const EVENT_TYPES = ['process_restart', 'hosts_modified', 'config_changed', 'clock_tampered', 'permission_revoked', 'offline', 'duplicate_device_id'] as const;
+const EVENT_TYPES = ['process_restart', 'hosts_modified', 'config_changed', 'clock_tampered', 'permission_revoked', 'offline', 'duplicate_device_id', 'synthetic_input'] as const;
 // name and data_retention_days are set by staff (staff-companies); a company admin sending them gets 403.
 const STAFF_FIELDS = ['name', 'data_retention_days'];
 const settingsPatch = z.object({
