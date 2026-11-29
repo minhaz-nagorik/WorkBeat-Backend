@@ -47,7 +47,7 @@ async function buildDay(c: Tx, companyId: string, day: string, employeeId: strin
                     0::bigint AS act, 0::bigint AS tot, 0::numeric AS idle, started_at AS first_at, ended_at AS last_at
                FROM (${sessionHours(RAW('started_at'))}) s
              UNION ALL
-             SELECT employee_id, extract(hour FROM bucket_start)::int, 0, 0, 1, active_samples, total_samples, 0, NULL, NULL
+             SELECT employee_id, extract(hour FROM bucket_start)::int, 0, 0, 1, active_samples - synthetic_samples, total_samples, 0, NULL, NULL
                FROM activity_buckets WHERE ${RAW('bucket_start')}
              UNION ALL
              SELECT employee_id, extract(hour FROM started_at)::int, 0, 0, 0, 0, 0, extract(epoch FROM ended_at - started_at), NULL, NULL

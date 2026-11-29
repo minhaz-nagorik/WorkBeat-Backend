@@ -78,6 +78,7 @@ async function split(c: Tx, r: Range): Promise<Split> {
 // condition, so the time range would be filtered row by row (same result, the cast is what Postgres does).
 const RAW = (col: string) =>
   `company_id = app_company_id() AND employee_id = ANY ($1) AND ${col} >= $2::date::timestamptz AND ${col} < ($3::date + 1)::timestamptz AND ${col}::date <> ALL ($4::date[])`;
+// Activity is active_samples - synthetic_samples (B37); usage_hours.active_samples is summarized that way.
 const SUM = `company_id = app_company_id() AND employee_id = ANY ($1) AND day = ANY ($4::date[])`;
 
 // Per employee and day: tracked time, first/last activity, samples, productivity split.
@@ -86,7 +87,7 @@ async function daily(c: Tx, r: Range) {
   const sp = await split(c, r);
   const { rows } = await c.query(
     `WITH s AS (SELECT employee_id, started_at::date AS day, duration_seconds, started_at, ended_at, app_name FROM app_sessions WHERE ${RAW('started_at')}),
-          b AS (SELECT employee_id, bucket_start::date AS day, sum(active_samples) AS act, sum(total_samples) AS tot
+          b AS (SELECT employee_id, bucket_start::date AS day, sum(active_samples - synthetic_samples) AS act, sum(total_samples) AS tot
                   FROM activity_buckets WHERE ${RAW('bucket_start')} GROUP BY 1, 2
                 UNION ALL
                 SELECT employee_id, day, sum(active_samples), sum(total_samples) FROM usage_hours WHERE ${SUM} AND buckets > 0 GROUP BY 1, 2),
@@ -222,7 +223,7 @@ export class ReportsController {
                  + (SELECT coalesce(sum(tracked_seconds), 0) FROM usage_hours WHERE ${SUM}))::int AS tracked,
                 ((SELECT coalesce(sum(extract(epoch FROM ended_at - started_at)), 0) FROM idle_intervals WHERE ${RAW('started_at')})
                  + (SELECT coalesce(sum(idle_seconds), 0) FROM usage_hours WHERE ${SUM}))::int AS idle,
-                ((SELECT coalesce(sum(active_samples), 0) FROM activity_buckets WHERE ${RAW('bucket_start')})
+                ((SELECT coalesce(sum(active_samples - synthetic_samples), 0) FROM activity_buckets WHERE ${RAW('bucket_start')})
                  + (SELECT coalesce(sum(active_samples), 0) FROM usage_hours WHERE ${SUM}))::int AS act,
                 ((SELECT coalesce(sum(total_samples), 0) FROM activity_buckets WHERE ${RAW('bucket_start')})
                  + (SELECT coalesce(sum(total_samples), 0) FROM usage_hours WHERE ${SUM}))::int AS tot`,
@@ -235,7 +236,7 @@ export class ReportsController {
                  UNION ALL SELECT hour, day, sum(tracked_seconds) FROM usage_hours WHERE ${SUM} AND (sessions > 0 OR tracked_seconds > 0) GROUP BY 1, 2) x GROUP BY 1`, p);
       const { rows: bh } = await c.query(
         `SELECT h, sum(act)::int AS act, sum(tot)::int AS tot
-           FROM (SELECT extract(hour FROM bucket_start)::int AS h, active_samples AS act, total_samples AS tot FROM activity_buckets WHERE ${RAW('bucket_start')}
+           FROM (SELECT extract(hour FROM bucket_start)::int AS h, active_samples - synthetic_samples AS act, total_samples AS tot FROM activity_buckets WHERE ${RAW('bucket_start')}
                  UNION ALL SELECT hour, active_samples, total_samples FROM usage_hours WHERE ${SUM} AND buckets > 0) x GROUP BY 1`, p);
       const hours = Array.from({ length: 24 }, (_, h) => {
         const b = bh.find((x) => x.h === h);

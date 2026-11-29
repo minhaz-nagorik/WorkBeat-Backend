@@ -8,6 +8,7 @@ import { buildPolicy } from './policy';
 import { PolicyEvents } from './policy-events';
 import { baseUrl, tag } from './http';
 import { tamperAlert } from './mail';
+import { raiseSyntheticInput } from './synthetic-input';
 import { Storage, thumbPath } from './storage';
 import { rebuildLateDays } from './usage';
 
@@ -98,7 +99,8 @@ export class AgentsController {
   @Post('activity')
   @HttpCode(200)
   async activity(@Req() req: FastifyRequest, @Headers('x-device-key') key: string | undefined, @Headers('idempotency-key') idem: string | undefined, @Body() raw: unknown) {
-    return this.db.tx(async (c) => {
+    let alert = () => {};
+    const out = await this.db.tx(async (c) => {
       const { dev, billing } = await authDevice(c, key, 'upload');
       tag(req, dev);
       if (billing) throw billing;
@@ -155,20 +157,34 @@ export class AgentsController {
              FROM jsonb_to_recordset($5) AS x("session_user" text, started_at timestamptz, ended_at timestamptz)`,
           [...stamp, JSON.stringify(idles)],
         );
-      if (buckets.length)
+      if (buckets.length) {
+        // input_origin (B37): absent is measured_samples 0 and no sources.
+        const rows = buckets.map(({ input_origin: o, ...r }) => ({
+          ...r, measured_samples: o?.measured_samples ?? 0, synthetic_samples: o?.synthetic_samples ?? 0,
+          unattributed_samples: o?.unattributed_samples ?? 0, synthetic_sources: o?.synthetic_sources ?? [],
+        }));
         await c.query(
-          `INSERT INTO activity_buckets (company_id, device_id, employee_id, bucket_start, active_samples, total_samples)
-           SELECT $1, $2, $3, x.bucket_start, x.active_samples, x.total_samples
-             FROM jsonb_to_recordset($4) AS x(bucket_start timestamptz, active_samples int, total_samples int)
+          `INSERT INTO activity_buckets (company_id, device_id, employee_id, bucket_start, active_samples, total_samples,
+                                         measured_samples, synthetic_samples, unattributed_samples, synthetic_sources)
+           SELECT $1, $2, $3, x.bucket_start, x.active_samples, x.total_samples,
+                  x.measured_samples, x.synthetic_samples, x.unattributed_samples, x.synthetic_sources
+             FROM jsonb_to_recordset($4) AS x(bucket_start timestamptz, active_samples int, total_samples int,
+                  measured_samples int, synthetic_samples int, unattributed_samples int, synthetic_sources jsonb)
            ON CONFLICT (device_id, bucket_start) DO UPDATE
-              SET active_samples = excluded.active_samples, total_samples = excluded.total_samples`,
-          [dev.company_id, dev.device_id, dev.employee_id, JSON.stringify(buckets)],
+              SET active_samples = excluded.active_samples, total_samples = excluded.total_samples,
+                  measured_samples = excluded.measured_samples, synthetic_samples = excluded.synthetic_samples,
+                  unattributed_samples = excluded.unattributed_samples, synthetic_sources = excluded.synthetic_sources`,
+          [dev.company_id, dev.device_id, dev.employee_id, JSON.stringify(rows)],
         );
+        alert = await raiseSyntheticInput(c, dev.device_id, buckets);
+      }
       // Rows on an already summarized day rebuild that employee-day now (usage-summaries, B28).
       await rebuildLateDays(c, dev.company_id, dev.employee_id,
         [...sessions.map((r) => r.started_at), ...visits.map((r) => r.visited_at), ...idles.map((r) => r.started_at), ...buckets.map((r) => r.bucket_start)]);
       return { data: { batch_id: b.batch_id, accepted: counts, dropped_out_of_window: dropped } };
     });
+    alert(); // after commit: a rolled-back batch sends nothing
+    return out;
   }
 
   // ingest-activity/screenshot-upload: pending row + signed PUT URL.

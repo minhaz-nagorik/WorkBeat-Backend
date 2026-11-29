@@ -32,8 +32,20 @@ const EVENT_LABEL: Record<string, string> = {
   hosts_modified: 'Website blocking changed', offline: 'Computer offline', process_restart: 'WorkBeat was closed',
   permission_revoked: 'Permission turned off', clock_tampered: 'Time changed',
   config_changed: 'WorkBeat settings edited', duplicate_device_id: 'Possible duplicate computer',
+  synthetic_input: 'Activity from software, not a person',
 };
-export const alertLabel = (type: string) => EVENT_LABEL[type] ?? type.replace(/_/g, ' ');
+// config_changed by detail.reason, the admin's configReason map (A22, A23; name-alerts-by-reason).
+const REASON_LABEL: Record<string, string> = {
+  uninstall_attempt: 'Uninstall tried without the token', uninstalled: 'Uninstalled with the token', service_stopped: 'WorkBeat service stopped',
+  service_deleted: 'WorkBeat service removed', service_key_changed: 'WorkBeat service changed', service_disabled: 'WorkBeat service disabled',
+  app_removed: 'WorkBeat file deleted', config_file: 'WorkBeat settings edited', store_reset: 'WorkBeat data deleted',
+  browser_policy_changed: 'Browser blocking changed', firewall_filters_removed: 'Website blocking removed', sip_disabled: 'Mac protection turned off',
+};
+export const alertLabel = (type: string, detail?: Record<string, unknown> | null) => {
+  const reason = type === 'config_changed' ? detail?.reason : undefined;
+  if (typeof reason === 'string' && Object.hasOwn(REASON_LABEL, reason)) return REASON_LABEL[reason];
+  return EVENT_LABEL[type] ?? type.replace(/_/g, ' ');
+};
 // Same words as the admin's clockGap (WorkBeat-Admin src/lib/format.ts): Windows clock alerts' detail.offset_seconds,
 // PC minus server. 3720 → "PC clock 1 h 2 min ahead".
 export function clockGap(offset: unknown): string | null {
@@ -44,13 +56,14 @@ export function clockGap(offset: unknown): string | null {
 // "Time changed (PC clock 1 h 2 min ahead)", or just the label.
 const eventText = (type: string, detail?: Record<string, unknown> | null) => {
   const gap = type === 'clock_tampered' ? clockGap(detail?.offset_seconds) : null;
-  return gap ? `${alertLabel(type)} (${gap})` : alertLabel(type);
+  return gap ? `${alertLabel(type, detail)} (${gap})` : alertLabel(type, detail);
 };
 // "26 Nov 2026, 1:13 PM" in the company's time zone.
 export const alertTime = (d: Date, timeZone: string) =>
   new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
     .format(new Date(d)).replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
-export const alertLine = (t: { event_type: string; detail?: Record<string, unknown> | null; hostname: string | null; employee: string | null; occurred_at: Date }, timeZone: string) =>
+type AlertRow = { event_type: string; detail?: Record<string, unknown> | null; hostname: string | null; employee: string | null; occurred_at: Date };
+export const alertLine = (t: AlertRow, timeZone: string) =>
   `• ${eventText(t.event_type, t.detail)} on ${t.hostname ?? 'a computer'}${t.employee ? ` (${t.employee})` : ''}, ${alertTime(t.occurred_at, timeZone)}`;
 // Slack reads <…> as links and mentions (<!channel>); host names come from the agent, so escape them.
 const slackEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
