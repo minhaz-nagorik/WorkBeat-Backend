@@ -274,6 +274,18 @@ Notes:
 - No `devices` row changes; seats used are the same; enrolled devices keep working.
 - After commit, emails the new key through Resend to every enabled `company_admin`. The key is never logged.
 
+### `POST /v1/staff/companies/:id/uninstall-token/reissue`
+Roles: super_admin · Spec: [`staff-uninstall-token-reissue`][staff-uninstall-token-reissue] · B39
+Replace a leaked uninstall token.
+Request: none.
+Response: `uninstall_token` string (`wbu_…`), returned once, with `Cache-Control: no-store`. Status `200`: `{ uninstall_token }`.
+Errors: `403 FORBIDDEN` (any company user); `404 NOT_FOUND` (unknown company).
+Notes:
+- Sets `companies.uninstall_token_hash` and `uninstall_token_ciphertext`; the `companies_policy` trigger raises the company's `policy_version`.
+- Every device gets the new `uninstall_token_hash` with its next policy; until then (off, offline, or in a monitoring pause) it still accepts the old token.
+- The licence key, devices and seats do not change. The company admin's `POST /v1/license/uninstall-token/reveal` shows the new token.
+- After commit, emails the new token to every enabled `company_admin`. The token is never logged.
+
 ---
 
 ## Agent releases
@@ -358,6 +370,7 @@ Nothing is left open; the staff API is built (17 Nov 2026). Settled (16 Nov 2026
 [staff-companies]: ../../openspec/changes/administer-platform/specs/staff-companies/spec.md
 [staff-data-boundary]: ../../openspec/changes/administer-platform/specs/staff-data-boundary/spec.md
 [staff-license-reissue]: ../../openspec/changes/administer-platform/specs/staff-license-reissue/spec.md
+[staff-uninstall-token-reissue]: ../../openspec/changes/staff-uninstall-token-reissue/specs/staff-uninstall-token-reissue/spec.md
 [company-status]: ../../openspec/changes/provision-companies/specs/company-status/spec.md
 [subscription-sync]: ../../openspec/changes/provision-companies/specs/subscription-sync/spec.md
 [agent-releases]: ../../openspec/changes/distribute-agents/specs/agent-releases/spec.md

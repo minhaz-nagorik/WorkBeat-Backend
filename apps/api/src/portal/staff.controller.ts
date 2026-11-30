@@ -362,6 +362,31 @@ export class StaffController {
     return { data: { key } };
   }
 
+  // B39: replace a leaked uninstall token. The new hash raises the company's policy_version (companies_policy
+  // trigger), so every device takes it on its next policy fetch; until then a device still accepts the old token.
+  @Post('companies/:id/uninstall-token/reissue')
+  async reissueUninstall(@Req() req: FastifyRequest, @Param('id') id: string, @Res({ passthrough: true }) res: FastifyReply) {
+    const uninstall = token('wbu_');
+    const admins = await this.db.tx(async (c) => {
+      await staffUser(c, req);
+      const co = await lockCompany(c, id);
+      await c.query('UPDATE companies SET uninstall_token_hash = $2, uninstall_token_ciphertext = $3 WHERE id = $1',
+        [co.id, sha256(uninstall), encrypt(uninstall, config().SECRETS_ENCRYPTION_KEY)]);
+      const { rows } = await c.query(
+        "SELECT u.email, c.name FROM users u JOIN companies c ON c.id = u.company_id WHERE u.company_id = $1 AND u.role = 'company_admin' AND u.disabled_at IS NULL",
+        [co.id],
+      );
+      return rows;
+    });
+    // After commit; the token is in the email body only, never in a log line.
+    for (const a of admins)
+      void sendMail(a.email, `Your WorkBeat uninstall token was replaced`,
+        `WorkBeat staff replaced the uninstall token of ${a.name}. Each company computer accepts only the new token once it next checks in with WorkBeat; a computer that is off or offline accepts the old one until then.\n\nNew uninstall token: ${uninstall}`)
+        .catch(() => console.error(JSON.stringify({ t: new Date(), level: 'error', err: 'uninstall_reissue_email_failed' })));
+    res.status(200).header('Cache-Control', 'no-store');
+    return { data: { uninstall_token: uninstall } };
+  }
+
   // ------------------------------------------------------------ agent releases
 
   @Get('agent-releases')

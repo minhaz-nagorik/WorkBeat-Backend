@@ -127,7 +127,12 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
     assert.match(expect(re, 200).key, /^WB-[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/);
     assert.equal(re.headers.get('cache-control'), 'no-store');
     expect(await call('POST', '/v1/license/validate', undefined, {}, { 'x-license-key': re.json.data.key }), 200);
-    ok('staff company actions: suspend, restore, grace, name and retention, plan, seats, tier, status, reissue');
+    const ru = await call('POST', `/v1/staff/companies/${co.id}/uninstall-token/reissue`, t); // B39
+    assert.match(expect(ru, 200).uninstall_token, /^wbu_/);
+    assert.equal(ru.headers.get('cache-control'), 'no-store');
+    expect(await call('POST', `/v1/staff/companies/${randomUUID()}/uninstall-token/reissue`, t), 404, 'NOT_FOUND');
+    if (adminToken) expect(await call('POST', `/v1/staff/companies/${co.id}/uninstall-token/reissue`, adminToken), 403, 'FORBIDDEN');
+    ok('staff company actions: suspend, restore, grace, name and retention, plan, seats, tier, status, reissue key and uninstall token');
   }
 
   const rel = { product: 'downloader', platform: 'windows', arch: 'x64', version: `0.0.${Date.now() % 100000}` };
