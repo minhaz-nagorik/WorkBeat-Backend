@@ -50,7 +50,7 @@ const APPROVAL: Record<string, Spec> = {
   'DELETE /v1/sensitive-domains/:id': { resource: 'sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${await rule('sensitive_domains')(x)} as a private site` },
   'POST /v1/productivity-rules': { resource: 'productivity_rule', action: 'create',
-    summary: async (x) => `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}` },
+    summary: async (x) => `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${x.body?.department ? ` for the ${x.body.department} department` : ''}` },
   'PATCH /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'update', target: id,
     summary: async (x) => `Change how ${await rule('productivity_rules')(x)} is counted` },
   'DELETE /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'delete', target: id,

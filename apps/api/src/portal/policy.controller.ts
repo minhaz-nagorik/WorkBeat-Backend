@@ -28,6 +28,8 @@ function validRule(type: 'domain' | 'url', pattern: string) {
   if (!ok) throw new ApiError(422, 'VALIDATION_FAILED', `Invalid ${type} pattern`, { fields: ['pattern'] });
 }
 const RULE = 'id, type, pattern, reason, created_at';
+// department NULL = the whole company (department-productivity-rules).
+const PRULE = 'id, match_type, pattern, category, department';
 
 @Controller('v1')
 export class PolicyController {
@@ -131,7 +133,7 @@ export class PolicyController {
   async productivity(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.view');
-      return { data: (await c.query('SELECT id, match_type, pattern, category FROM productivity_rules WHERE company_id = app_company_id() ORDER BY match_type, lower(pattern)')).rows };
+      return { data: (await c.query(`SELECT ${PRULE} FROM productivity_rules WHERE company_id = app_company_id() ORDER BY lower(coalesce(department, '')), match_type, lower(pattern)`)).rows };
     });
   }
 
@@ -139,12 +141,13 @@ export class PolicyController {
   async addProductivity(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'policy.edit');
-      const b = parse(z.object({ match_type: z.enum(['app', 'domain']), pattern: z.string().trim().min(1).max(512), category: z.enum(['productive', 'neutral', 'unproductive']) }), raw);
+      const b = parse(z.object({ match_type: z.enum(['app', 'domain']), pattern: z.string().trim().min(1).max(512), category: z.enum(['productive', 'neutral', 'unproductive']),
+        department: z.string().trim().min(1).max(200).nullable().optional() }), raw);
       const pattern = b.match_type === 'domain' ? b.pattern.toLowerCase() : b.pattern;
       if (b.match_type === 'domain' && !isBareHost(pattern)) throw new ApiError(422, 'VALIDATION_FAILED', 'Must be a bare host name', { fields: ['pattern'] });
       const { rows: [r] } = await c.query(
-        'INSERT INTO productivity_rules (company_id, match_type, pattern, category, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id, match_type, pattern, category',
-        [u.company_id, b.match_type, pattern, b.category, u.id],
+        `INSERT INTO productivity_rules (company_id, match_type, pattern, category, created_by, department) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${PRULE}`,
+        [u.company_id, b.match_type, pattern, b.category, u.id, b.department ?? null],
       );
       res.status(201);
       return { data: r };
@@ -156,7 +159,7 @@ export class PolicyController {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.edit');
       const b = parse(z.object({ category: z.enum(['productive', 'neutral', 'unproductive']) }), raw);
-      const { rows: [r] } = await c.query('UPDATE productivity_rules SET category = $2 WHERE id = $1 RETURNING id, match_type, pattern, category', [idOrNone(id), b.category]);
+      const { rows: [r] } = await c.query(`UPDATE productivity_rules SET category = $2 WHERE id = $1 RETURNING ${PRULE}`, [idOrNone(id), b.category]);
       if (!r) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
       return { data: r };
     });

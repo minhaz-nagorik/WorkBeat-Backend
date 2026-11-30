@@ -15,13 +15,21 @@ const EXPORT_ROW_CAP = 100_000;
 export const MAX_RANGE_DAYS = 90;
 export const PDF_MAX_DAYS = 31;
 const CATEGORIES = ['productive', 'neutral', 'unproductive'];
-// Category of an app name or domain from the rules, at read time (never stored, PRD).
+// Category of an app name or domain from the rules, at read time (never stored, PRD), for an employee
+// whose department key is `dept` (DEPT of employees.department): their department's rules first, then
+// the company's (department-productivity-rules); among domains the longest match wins.
 // Every query here names company_id itself: the RLS predicate (with its OR) is never an index condition.
-const appCat = (col: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'app' AND lower(r.pattern) = lower(${col}) LIMIT 1), 'neutral')`;
-const domCat = (col: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'domain'
-  AND (lower(${col}) = lower(r.pattern) OR lower(${col}) LIKE '%.' || lower(r.pattern)) ORDER BY length(r.pattern) DESC LIMIT 1), 'neutral')`;
-const APP_CAT = appCat('a.app_name');
-const DOM_CAT = domCat('v.domain');
+const DEPT = (col: string) => `coalesce(lower(btrim(${col})), '')`;
+const forDept = (dept: string) => `(r.department IS NULL OR lower(btrim(r.department)) = ${dept})`;
+const appCat = (col: string, dept: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'app'
+  AND lower(r.pattern) = lower(${col}) AND ${forDept(dept)} ORDER BY r.department IS NULL LIMIT 1), 'neutral')`;
+const domCat = (col: string, dept: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'domain'
+  AND (lower(${col}) = lower(r.pattern) OR lower(${col}) LIKE '%.' || lower(r.pattern)) AND ${forDept(dept)}
+  ORDER BY r.department IS NULL, length(r.pattern) DESC LIMIT 1), 'neutral')`;
+const APP_CAT = appCat('a.app_name', DEPT('e.department'));
+const DOM_CAT = domCat('v.domain', DEPT('e.department'));
+// Department key of each employee in $1.
+const ED = `ed AS (SELECT id AS employee_id, ${DEPT('department')} AS dept FROM employees WHERE company_id = app_company_id() AND id = ANY ($1))`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // A real calendar day (rejects 2026-02-30, which Date.parse rolls over).
 export const isDay = (d?: string) => !!d && DATE.test(d) && !isNaN(Date.parse(d)) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
@@ -82,7 +90,7 @@ const RAW = (col: string) =>
 const SUM = `company_id = app_company_id() AND employee_id = ANY ($1) AND day = ANY ($4::date[])`;
 
 // Per employee and day: tracked time, first/last activity, samples, productivity split.
-// Categories are looked up once per distinct app name or domain, then summed.
+// Categories are looked up once per distinct app name or domain and department, then summed.
 async function daily(c: Tx, r: Range) {
   const sp = await split(c, r);
   const { rows } = await c.query(
@@ -101,12 +109,13 @@ async function daily(c: Tx, r: Range) {
                 SELECT employee_id, visited_at::date, 'domain', domain, sum(duration_seconds) FROM url_visits WHERE ${RAW('visited_at')} GROUP BY 1, 2, 4
                 UNION ALL
                 SELECT employee_id, day, 'domain', domain, seconds FROM usage_domains WHERE ${SUM}),
-          -- MATERIALIZED: categorise each distinct name once, not once per row (inlined it ran per row).
-          cats AS MATERIALIZED (SELECT n.kind, n.name, CASE WHEN n.kind = 'app' THEN ${appCat('n.name')} ELSE ${domCat('n.name')} END AS cat
-                     FROM (SELECT DISTINCT kind, name FROM items) n),
+          ${ED},
+          -- MATERIALIZED: categorise each distinct name and department once, not once per row (inlined it ran per row).
+          cats AS MATERIALIZED (SELECT n.kind, n.name, n.dept, CASE WHEN n.kind = 'app' THEN ${appCat('n.name', 'n.dept')} ELSE ${domCat('n.name', 'n.dept')} END AS cat
+                     FROM (SELECT DISTINCT i.kind, i.name, ed.dept FROM items i JOIN ed USING (employee_id)) n),
           pr AS (SELECT employee_id, day, sum(sec) FILTER (WHERE cat = 'productive') AS productive,
                         sum(sec) FILTER (WHERE cat = 'neutral') AS neutral, sum(sec) FILTER (WHERE cat = 'unproductive') AS unproductive
-                   FROM items JOIN cats USING (kind, name) GROUP BY 1, 2),
+                   FROM items JOIN ed USING (employee_id) JOIN cats USING (kind, name, dept) GROUP BY 1, 2),
           k AS (SELECT employee_id, day FROM t UNION SELECT employee_id, day FROM b UNION SELECT employee_id, day FROM pr)
      SELECT k.employee_id, to_char(k.day, 'YYYY-MM-DD') AS date, coalesce(t.tracked, 0)::int AS tracked_seconds, t.first_at, t.last_at,
             coalesce(b.act, 0)::int AS act, coalesce(b.tot, 0)::int AS tot, coalesce(pr.productive, 0)::int AS productive_seconds,
@@ -195,15 +204,20 @@ export class ReportsController {
       const category = q.category ?? null;
       if (category !== null && !CATEGORIES.includes(category)) throw bad('category', 'category must be productive, neutral or unproductive');
       // Category is resolved per row from the rules, so filter after it is computed; ties by name keep pages stable.
-      // Raw rows of unsummarized days plus the summaries (B28), then one category per name.
+      // Raw rows of unsummarized days plus the summaries (B28), then one category per name and department;
+      // a name counted differently by two departments is listed once per category.
       const [name, raw, col, sum] = kind === 'apps'
         ? ['app_name', 'app_sessions', 'started_at', 'usage_apps'] : ['domain', 'url_visits', 'visited_at', 'usage_domains'];
-      const inner = `SELECT x.name AS ${name}, sum(x.sec)::int AS seconds, ${kind === 'apps' ? appCat('x.name') : domCat('x.name')} AS category
-          FROM (SELECT ${name} AS name, sum(duration_seconds) AS sec FROM ${raw} WHERE ${RAW(col)} GROUP BY 1
-                UNION ALL SELECT ${name}, sum(seconds) FROM ${sum} WHERE ${SUM} GROUP BY 1) x GROUP BY x.name`;
+      const cat = kind === 'apps' ? appCat('n.name', 'n.dept') : domCat('n.name', 'n.dept');
+      const inner = `WITH x AS (SELECT employee_id, ${name} AS name, sum(duration_seconds) AS sec FROM ${raw} WHERE ${RAW(col)} GROUP BY 1, 2
+                UNION ALL SELECT employee_id, ${name}, sum(seconds) FROM ${sum} WHERE ${SUM} GROUP BY 1, 2),
+          ${ED},
+          xd AS (SELECT x.name, ed.dept, sum(x.sec) AS sec FROM x JOIN ed USING (employee_id) GROUP BY 1, 2),
+          cats AS MATERIALIZED (SELECT n.name, n.dept, ${cat} AS category FROM (SELECT DISTINCT name, dept FROM xd) n)
+        SELECT xd.name AS ${name}, sum(xd.sec)::int AS seconds, cats.category FROM xd JOIN cats USING (name, dept) GROUP BY xd.name, cats.category`;
       const sp = await split(c, r);
       const { rows } = await c.query(
-        `SELECT * FROM (${inner}) t WHERE ($5::text IS NULL OR t.category = $5) ORDER BY t.seconds DESC, t.${name} LIMIT $6 OFFSET $7`,
+        `SELECT * FROM (${inner}) t WHERE ($5::text IS NULL OR t.category = $5) ORDER BY t.seconds DESC, t.${name}, t.category LIMIT $6 OFFSET $7`,
         [r.ids, sp.rf, sp.rt, sp.built, category, limit + 1, offset],
       );
       const next_offset = rows.length > limit ? offset + limit : null;

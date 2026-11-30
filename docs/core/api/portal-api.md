@@ -801,7 +801,7 @@ Notes: a removed default is never restored. Raises `companies.policy_version`.
 Roles: company_admin, manager · Spec: [`productivity-rules`][productivity-rules]
 Rules that label apps and domains in reports.
 Request: none.
-Response `200`: array of `{ id: uuid, match_type: enum(app|domain), pattern: string, category: enum(productive|neutral|unproductive) }`.
+Response `200`: array of `{ id: uuid, match_type: enum(app|domain), pattern: string, category: enum(productive|neutral|unproductive), department: string|null }`; `department` `null` = the whole company ([`department-productivity-rules`][department-productivity-rules]).
 Errors: `403 FORBIDDEN` (it_admin).
 
 ### `POST /v1/productivity-rules`
@@ -814,16 +814,18 @@ Request:
 | match_type | enum(app\|domain) | yes | |
 | pattern | string | yes | `domain`: bare host name; `app`: non-empty app name or bundle ID |
 | category | enum(productive\|neutral\|unproductive) | yes | |
+| department | string\|null | no | 1–200 characters after trimming; omitted or `null` = the whole company |
 
 Response `201`: the rule.
-Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(match_type, lower(pattern))`); `422 VALIDATION_FAILED`.
+Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(department, match_type, lower(pattern))`, department compared ignoring case and surrounding spaces); `422 VALIDATION_FAILED`.
+Notes on matching: for an employee, rules for their current department win over company rules; among domains the longest match wins; otherwise `neutral`.
 Notes: `created_by` set (derived, `0002`). No `policy_version` change.
 
 ### `PATCH /v1/productivity-rules/:id`
 Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
 Change a rule's category.
 Request: `category` enum(productive\|neutral\|unproductive), required.
-Response `200`: the rule `{ id, match_type, pattern, category }`.
+Response `200`: the rule `{ id, match_type, pattern, category, department }`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `422 VALIDATION_FAILED`.
 Notes: re-categorises history in every later report; no `policy_version` change, no activity row written.
 
@@ -972,14 +974,14 @@ Productivity is resolved at read time: app sessions by `app_name` (`match_type` 
 Roles: company_admin, manager · Spec: [`usage-reports`][usage-reports]
 Top apps by foreground time.
 Query: common, plus `limit` int (default 10, max 100), `offset` int (0–100000, default 0), `category` enum(productive|neutral|unproductive) (optional; ranks, limits and pages only that category).
-Response `200`: `from`, `to`, and apps ranked by `seconds`, ties by `app_name`: `{ app_name: string, seconds: int, category: enum(productive|neutral|unproductive) }`. List key `apps`. `next_offset` int \| null: the next page's `offset`, `null` on the last page.
+Response `200`: `from`, `to`, and apps ranked by `seconds`, ties by `app_name`: `{ app_name: string, seconds: int, category: enum(productive|neutral|unproductive) }`. List key `apps`. `next_offset` int \| null: the next page's `offset`, `null` on the last page. A name counted differently by two departments appears once per category ([`department-productivity-rules`][department-productivity-rules]).
 Errors: common.
 
 ### `GET /v1/reports/websites`
 Roles: company_admin, manager · Spec: [`usage-reports`][usage-reports]
 Top domains by visit time.
 Query: common, plus `limit` int (default 10, max 100), `offset` int (0–100000, default 0), `category` enum(productive|neutral|unproductive) (optional; ranks, limits and pages only that category).
-Response `200`: `from`, `to`, and domains ranked by `seconds`, ties by `domain`: `{ domain: string, seconds: int, category }`. List key `websites`. `next_offset` int \| null: the next page's `offset`, `null` on the last page.
+Response `200`: `from`, `to`, and domains ranked by `seconds`, ties by `domain`: `{ domain: string, seconds: int, category }`. List key `websites`. `next_offset` int \| null: the next page's `offset`, `null` on the last page. A name counted differently by two departments appears once per category ([`department-productivity-rules`][department-productivity-rules]).
 Errors: common.
 
 ### `GET /v1/reports/activity`
@@ -1141,6 +1143,7 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [block-rules]: ../../openspec/changes/serve-agent-policy/specs/block-rules/spec.md
 [sensitive-domains]: ../../openspec/changes/serve-agent-policy/specs/sensitive-domains/spec.md
 [productivity-rules]: ../../openspec/changes/serve-agent-policy/specs/productivity-rules/spec.md
+[department-productivity-rules]: ../../openspec/changes/department-productivity-rules/specs/productivity-rules/spec.md
 [collection-notice]: ../../openspec/changes/serve-agent-policy/specs/collection-notice/spec.md
 [alerts-feed]: ../../openspec/changes/process-tamper-alerts/specs/alerts-feed/spec.md
 [screenshot-access]: ../../openspec/changes/ingest-activity/specs/screenshot-access/spec.md
