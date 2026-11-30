@@ -15,6 +15,8 @@ const DEVICE = `d.id, d.hostname, d.os, d.os_version, d.arch, d.agent_version, d
   json_build_object('id', e.id, 'name', e.name) AS employee,
   EXISTS (SELECT 1 FROM tamper_events t WHERE t.device_id = d.id AND t.resolved_at IS NULL AND t.event_type <> 'offline') AS tampered,
   EXISTS (SELECT 1 FROM monitoring_pauses p WHERE p.employee_id = d.employee_id AND p.cancelled_at IS NULL
+          AND p.starts_at <= now() AND p.ends_at > now())
+  OR EXISTS (SELECT 1 FROM company_pauses p WHERE p.company_id = d.company_id AND p.cancelled_at IS NULL
           AND p.starts_at <= now() AND p.ends_at > now()) AS paused`;
 
 // device-status: first that applies, never stored.

@@ -7,6 +7,7 @@ import { ALL, can, employeeFor, portalUser, scopeEmployeeIds, User } from '../au
 import { ApiError, Db, Tx } from '../core';
 import { textPdf } from '../pdf';
 import { sessionHours } from '../usage';
+import { PAUSES_OF } from '../device';
 import { alerts, OFFLINE_MINUTES } from './devices.controller';
 
 const BROWSERS = ['safari', 'google chrome', 'chrome', 'microsoft edge', 'msedge', 'firefox', 'brave browser', 'brave', 'arc', 'opera', 'chromium', 'vivaldi'];
@@ -117,12 +118,12 @@ async function daily(c: Tx, r: Range) {
   return rows;
 }
 
-// Days a non-cancelled pause of the employee overlaps.
+// Days a non-cancelled pause of the employee or their company (B38) overlaps.
 async function pausedDays(c: Tx, employeeId: string, from: string, to: string) {
   const { rows } = await c.query(
-    `SELECT DISTINCT to_char(g::date, 'YYYY-MM-DD') AS d FROM monitoring_pauses p,
+    `SELECT DISTINCT to_char(g::date, 'YYYY-MM-DD') AS d FROM ${PAUSES_OF},
             generate_series($2::date, $3::date, interval '1 day') g
-      WHERE p.employee_id = $1 AND p.cancelled_at IS NULL AND p.starts_at < (g::date + 1)::timestamptz AND p.ends_at > g::date::timestamptz`,
+      WHERE p.starts_at < (g::date + 1)::timestamptz AND p.ends_at > g::date::timestamptz`,
     [employeeId, from, to],
   );
   return new Set(rows.map((r) => r.d));

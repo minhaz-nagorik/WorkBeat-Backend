@@ -417,6 +417,31 @@ async function main() {
   const dev = expect(await call('POST', '/v1/devices/enroll', tok, { hostname: `mac-${run}`, os: 'macos', os_version: '15.1', arch: 'arm64', hardware_id: `hw-${run}`, agent_version: '1.0.0' }), 201);
   const dk = { 'x-device-key': dev.device_key };
   expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0', permissions: { accessibility: 'granted', screen_recording: 'pending' } }, dk), 200);
+
+  // company pause (B38): every device of the company gets it, in the policy and the heartbeat
+  const cFrom = new Date(Date.now() + 3 * 86400_000), cTo = new Date(Date.now() + 4 * 86400_000);
+  const cp = expect(await call('POST', '/v1/company/pauses', admin, { starts_at: cFrom.toISOString(), ends_at: cTo.toISOString(), reason: 'public_holiday' }), 201);
+  assert.equal(cp.status, 'scheduled'); assert.equal(cp.created_by_name, me.name);
+  expect(await call('POST', '/v1/company/pauses', admin, { starts_at: cFrom.toISOString(), ends_at: cTo.toISOString(), reason: 'other' }), 409, 'CONFLICT');
+  assert.ok([400, 422].includes((await call('POST', '/v1/company/pauses', admin, { ends_at: cTo.toISOString(), reason: 'annual_leave' })).status));
+  expect(await call('POST', '/v1/company/pauses', admin, { starts_at: new Date(Date.now() - 86400_000).toISOString(), ends_at: cTo.toISOString(), reason: 'other' }), 422);
+  assert.ok(expect(await call('GET', '/v1/agents/policy', undefined, undefined, dk), 200).monitoring_pauses.some((p: any) => p.pause_id === cp.id));
+  assert.equal(expect(await call('GET', '/v1/company/status', mgr.token), 200).company_pause.id, cp.id);
+  const nowPause = expect(await call('POST', '/v1/company/pauses', admin, { ends_at: new Date(Date.now() + 3600_000).toISOString(), reason: 'company_event' }), 201);
+  assert.equal(nowPause.status, 'active');
+  assert.equal(expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, dk), 200).monitoring_pause.pause_id, nowPause.id);
+  assert.ok(expect(await call('GET', `/v1/devices/${dev.device_id}`, admin), 200).badges.includes('paused'), 'device shows paused');
+  assert.equal(expect(await call('GET', '/v1/company/pauses', admin), 200).length, 2);
+  expect(await call('PATCH', `/v1/company/pauses/${nowPause.id}`, admin, { ends_at: new Date(Date.now() - 600_000).toISOString() }), 422);
+  expect(await call('POST', `/v1/company/pauses/${nowPause.id}/cancel`, admin), 200);
+  assert.equal(expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, dk), 200).monitoring_pause, null);
+  expect(await call('PATCH', `/v1/company/pauses/${cp.id}`, admin, { ends_at: new Date(cTo.getTime() + 3600_000).toISOString() }), 200);
+  expect(await call('POST', `/v1/company/pauses/${cp.id}/cancel`, admin), 200);
+  expect(await call('POST', `/v1/company/pauses/${cp.id}/cancel`, admin), 409, 'CONFLICT');
+  assert.equal(expect(await call('GET', '/v1/company/status', admin), 200).company_pause, null);
+  expect(await call('POST', `/v1/company/pauses/${randomUUID()}/cancel`, admin), 404, 'NOT_FOUND');
+  ok('company pause: overlap, past start, policy, heartbeat, status, extend, cancel');
+
   const now = Date.now(), batch = randomUUID();
   expect(await call('POST', '/v1/agents/activity', undefined, {
     batch_id: batch,
