@@ -285,6 +285,7 @@ Notes:
 - Every device gets the new `uninstall_token_hash` with its next policy; until then (off, offline, or in a monitoring pause) it still accepts the old token.
 - The licence key, devices and seats do not change. The company admin's `POST /v1/license/uninstall-token/reveal` shows the new token.
 - After commit, emails the new token to every enabled `company_admin`. The token is never logged.
+- While another super_admin exists it returns `202 PENDING_APPROVAL` and runs only when a second super_admin approves (staff-approvals, change resource `license`, action `reissue`), like the licence key reissue.
 
 ---
 

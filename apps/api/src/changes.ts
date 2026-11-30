@@ -90,6 +90,8 @@ const STAFF_APPROVAL: Record<string, Spec> = {
     summary: async (x) => `${x.body?.status === 'active' ? 'Approve' : 'Reject'} the domain ${x.body?.domain} of ${await company(x)}` },
   'PATCH /v1/staff/companies/:id/license': { resource: 'license', action: 'update', target: id, summary: async (x) => `Change the licence of ${await company(x)}` },
   'POST /v1/staff/companies/:id/license/reissue': { resource: 'license', action: 'reissue', target: id, summary: async (x) => `Replace the licence key of ${await company(x)}` },
+  // B39 rides on resource 'license' so it needs no changes_resource_check migration.
+  'POST /v1/staff/companies/:id/uninstall-token/reissue': { resource: 'license', action: 'reissue', target: id, summary: async (x) => `Replace the uninstall token of ${await company(x)}` },
   'POST /v1/staff/users/:id/temporary-password': { resource: 'password', action: 'reset', target: id,
     summary: async (x) => `Give ${(await one(x.c, "SELECT email FROM users WHERE id = $1 AND role = 'company_admin'", x.params.id)).email ?? 'a company admin'} a temporary password` },
   'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
