@@ -1,7 +1,7 @@
 // The agent policy body and its ETag (serve-agent-policy/agent-policy, D8), shared by
 // GET /v1/agents/policy and the policy stream (agent-policy-events) so both send the same bytes.
 import { sha256, Tx } from './core';
-import { cmpVersion, DeviceAuth, newestRelease, policyVersion } from './device';
+import { cmpVersion, DeviceAuth, newestRelease, PAUSES_OF, policyVersion } from './device';
 import { Storage } from './storage';
 
 export type Policy = { body: string; etag: string };
@@ -23,11 +23,7 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
       `SELECT lower(pattern) AS pattern FROM sensitive_domains WHERE company_id = app_company_id()
        UNION SELECT lower(pattern) FROM platform_sensitive_domains ORDER BY 1`,
     ),
-    c.query(
-      `SELECT id AS pause_id, starts_at, ends_at FROM monitoring_pauses
-        WHERE employee_id = $1 AND cancelled_at IS NULL AND ends_at > now() ORDER BY starts_at, id`,
-      [dev.employee_id],
-    ),
+    c.query(`SELECT pause_id, starts_at, ends_at FROM ${PAUSES_OF} WHERE ends_at > now() ORDER BY starts_at, pause_id`, [dev.employee_id]),
   ]);
   const rel = await newestRelease(c, p.os, p.arch);
   let minVersion: string | null = p.min_agent_version;

@@ -63,12 +63,19 @@ export async function policyVersion(c: Tx, dev: DeviceAuth): Promise<number> {
   return rows[0].v;
 }
 
-// The pause in force now; with overlaps, the one ending last (D31).
+// The employee's pauses and their company's (B38), as the agents receive them: { pause_id, starts_at, ends_at }.
+export const PAUSES_OF = `(SELECT id AS pause_id, starts_at, ends_at FROM monitoring_pauses
+     WHERE employee_id = $1 AND cancelled_at IS NULL
+   UNION ALL
+   SELECT id, starts_at, ends_at FROM company_pauses
+     WHERE company_id = (SELECT company_id FROM employees WHERE id = $1) AND cancelled_at IS NULL) p`;
+
+// The pause in force now, the employee's or the company's; with overlaps, the one ending last (D31, B38).
 export async function pauseInForce(c: Tx, employeeId: string) {
   const { rows } = await c.query(
-    `SELECT id AS pause_id, starts_at, ends_at FROM monitoring_pauses
-      WHERE employee_id = $1 AND cancelled_at IS NULL AND starts_at <= now() AND ends_at > now()
-      ORDER BY ends_at DESC LIMIT 1`,
+    `SELECT pause_id, starts_at, ends_at FROM ${PAUSES_OF}
+      WHERE starts_at <= now() AND ends_at > now()
+      ORDER BY ends_at DESC, pause_id LIMIT 1`,
     [employeeId],
   );
   return rows[0] ?? null;

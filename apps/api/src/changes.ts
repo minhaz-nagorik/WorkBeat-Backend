@@ -8,7 +8,7 @@ import type { FastifyRequest } from 'fastify';
 import { ApiError, config, Tx } from './core';
 import { sendMail } from './mail';
 
-type Resource = 'employee' | 'employee_import' | 'monitoring_settings' | 'pause' | 'device' | 'alert' | 'block_rule' | 'sensitive_domain' | 'productivity_rule'
+type Resource = 'employee' | 'employee_import' | 'monitoring_settings' | 'pause' | 'company_pause' | 'device' | 'alert' | 'block_rule' | 'sensitive_domain' | 'productivity_rule'
   | 'invitation' | 'user' | 'role' | 'company_settings' | 'deployment'
   | 'company' | 'license' | 'custom_domain' | 'password' | 'agent_release' | 'platform_sensitive_domain' | 'staff_invitation' | 'staff_user';
 type Ctx = { c: Tx; params: Record<string, string>; body: any; result: any };
@@ -40,6 +40,11 @@ const APPROVAL: Record<string, Spec> = {
     summary: async (x) => `Change the end of the monitoring pause of ${await emp(x)}` },
   'POST /v1/employees/:id/pauses/:pause_id/cancel': { resource: 'pause', action: 'cancel', target: (x) => x.params.pause_id,
     summary: async (x) => `End the monitoring pause of ${await emp(x)} now` },
+  'POST /v1/company/pauses': { resource: 'company_pause', action: 'create', summary: async () => 'Pause monitoring for the whole company' },
+  'PATCH /v1/company/pauses/:pause_id': { resource: 'company_pause', action: 'update', target: (x) => x.params.pause_id,
+    summary: async () => 'Change the end of the company-wide monitoring pause' },
+  'POST /v1/company/pauses/:pause_id/cancel': { resource: 'company_pause', action: 'cancel', target: (x) => x.params.pause_id,
+    summary: async () => 'End the company-wide monitoring pause now' },
   'POST /v1/devices/:id/release': { resource: 'device', action: 'release', target: id, summary: async (x) => `Release computer ${await host(x)}` },
   'POST /v1/alerts/:id/resolve': { resource: 'alert', action: 'resolve', target: id,
     summary: async (x) => `Mark an alert on ${(await one(x.c, 'SELECT hostname FROM tamper_events WHERE id = $1', x.params.id)).hostname ?? 'a computer'} as resolved` },

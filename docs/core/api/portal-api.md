@@ -197,6 +197,7 @@ Response `200`:
 | trial_ends_at | ISO-8601 datetime \| null | |
 | expired_at | ISO-8601 datetime \| null | |
 | blocking_ends_at | ISO-8601 datetime \| null | `expired_at` + `expired_blocking_grace_days`, computed on read |
+| company_pause | object \| null | `{ id, starts_at, ends_at, reason, status: active\|scheduled }`: the company pause in force, else the next one (B38) |
 
 Errors: none route-specific.
 Notes: works while suspended or expired. No company route changes `status`; a sent `status` is ignored.
@@ -250,7 +251,7 @@ pause, device release, alert resolve, block-rule, sensitive-domain and productiv
 `400`/`404`/`409`/`422` come back at once), then stored and answered **`202 { change }`**. A
 `company_admin`'s writes still apply at once. Spec: [`change-approvals`][change-approvals].
 
-Change: `{ id, status: pending|approved|rejected|cancelled|failed, resource: employee|employee_import|monitoring_settings|pause|device|alert|block_rule|sensitive_domain|productivity_rule, action: create|update|delete|release|resolve|cancel|import, target_id, summary, requested_by: { id, name }, requested_at, decided_by: { id, name } | null, decided_at, reason, error: { code, message } | null }`.
+Change: `{ id, status: pending|approved|rejected|cancelled|failed, resource: employee|employee_import|monitoring_settings|pause|company_pause|device|alert|block_rule|sensitive_domain|productivity_rule, action: create|update|delete|release|resolve|cancel|import, target_id, summary, requested_by: { id, name }, requested_at, decided_by: { id, name } | null, decided_at, reason, error: { code, message } | null }`.
 
 | Route | Roles | Answer |
 |---|---|---|
@@ -672,6 +673,23 @@ Request: none.
 Response `200`: the pause as in GET, `status` `cancelled`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT` (already cancelled or ended).
 Notes: sets `cancelled_at`, `cancelled_by`; row kept (no route deletes a pause). Raises the employee's `policy_version`.
+
+### Company pauses
+Spec: [`company-pauses`](../../openspec/changes/company-pauses/specs/company-pauses/spec.md) · B38.
+A pause for every device of the company. Same fields, statuses, errors and rules as an employee's pause above,
+except: `reason` is enum(public_holiday\|company_event\|office_closure\|other); `409 CONFLICT` means it overlaps another
+non-cancelled **company** pause (an overlap with an employee's pause is allowed); every write raises the **company's**
+`policy_version`; a member's write answers `202` with a change of resource `company_pause`.
+
+| route | roles | does |
+|---|---|---|
+| `GET /v1/company/pauses` | `employees.view` | the company's pauses, newest start first |
+| `POST /v1/company/pauses` | `employees.edit` | schedule one (`starts_at` optional, `ends_at`, `reason`, `note`); `201` |
+| `PATCH /v1/company/pauses/:pause_id` | `employees.edit` | change `ends_at` |
+| `POST /v1/company/pauses/:pause_id/cancel` | `employees.edit` | end it now, or call off a scheduled one |
+
+The agents receive company pauses in `monitoring_pauses[]` and `monitoring_pause` like an employee's pause; devices
+show the `paused` badge, employees the `paused` presence, and reports mark the days.
 
 ---
 

@@ -20,6 +20,8 @@ async function withPresence(c: Tx, rows: any[]) {
   const ids = rows.map((r) => r.id);
   const { rows: st } = await c.query(
     `SELECT e.id, EXISTS (SELECT 1 FROM monitoring_pauses p WHERE p.employee_id = e.id AND p.cancelled_at IS NULL
+                           AND p.starts_at <= now() AND p.ends_at > now())
+                 OR EXISTS (SELECT 1 FROM company_pauses p WHERE p.company_id = e.company_id AND p.cancelled_at IS NULL
                            AND p.starts_at <= now() AND p.ends_at > now()) AS paused
        FROM employees e WHERE e.id = ANY ($1)`,
     [ids],
@@ -338,8 +340,8 @@ export class EmployeesController {
       if (new Date(b.ends_at) <= start) throw new ApiError(422, 'VALIDATION_FAILED', 'ends_at must be after starts_at', { fields: ['ends_at'] });
       const { rows: [p] } = await c.query( // overlap → exclusion constraint → 409
         `INSERT INTO monitoring_pauses (company_id, employee_id, starts_at, ends_at, reason, note, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${PAUSE}`,
-        [u.company_id, e.id, start, b.ends_at, b.reason, b.note, u.id],
+         VALUES ($1, $2, coalesce($3::timestamptz, now()), $4, $5, $6, $7) RETURNING ${PAUSE}`, // none or a moment ago: the database's now()
+        [u.company_id, e.id, start.getTime() <= now ? null : start, b.ends_at, b.reason, b.note, u.id],
       );
       res.status(201);
       return { data: p };

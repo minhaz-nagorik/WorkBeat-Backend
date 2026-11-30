@@ -73,7 +73,12 @@ export class CompanyController {
                 l.expired_at + make_interval(days => c.expired_blocking_grace_days) AS blocking_ends_at
            FROM companies c JOIN licenses l ON l.company_id = c.id`,
       );
-      return { data: r };
+      // The company pause in force, else the next one (B38): every signed-in user sees it in the banner.
+      const { rows: [p] } = await c.query(
+        `SELECT id, starts_at, ends_at, reason, CASE WHEN starts_at <= now() THEN 'active' ELSE 'scheduled' END AS status
+           FROM company_pauses WHERE cancelled_at IS NULL AND ends_at > now() ORDER BY starts_at LIMIT 1`,
+      );
+      return { data: { ...r, company_pause: p ?? null } };
     });
   }
 

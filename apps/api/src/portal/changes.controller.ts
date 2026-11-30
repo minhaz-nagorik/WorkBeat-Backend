@@ -9,7 +9,7 @@ import { ApiError, Db, parse, Tx } from '../core';
 
 const LIST_MAX = 500;
 const STATUS = z.enum(['pending', 'approved', 'rejected', 'cancelled', 'failed']);
-const RESOURCE = z.enum(['employee', 'employee_import', 'monitoring_settings', 'pause', 'device', 'alert', 'block_rule', 'sensitive_domain', 'productivity_rule',
+const RESOURCE = z.enum(['employee', 'employee_import', 'monitoring_settings', 'pause', 'company_pause', 'device', 'alert', 'block_rule', 'sensitive_domain', 'productivity_rule',
   'invitation', 'user', 'role', 'company_settings', 'deployment']);
 const STAFF_RESOURCE = z.enum(['company', 'license', 'custom_domain', 'password', 'agent_release', 'platform_sensitive_domain', 'staff_invitation', 'staff_user']);
 
