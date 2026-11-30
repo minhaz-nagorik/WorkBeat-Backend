@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { hashPassword, idOrNone, INVITATION_DAYS, staffUser } from '../auth';
+import { isReplay } from '../changes';
 import { DEFAULT_NOTICE, newLicenceKey, temporaryPassword } from '../contract';
 import { ApiError, config, Db, encrypt, parse, sha256, token, Tx } from '../core';
 import { cmpVersion } from '../device';
@@ -134,7 +135,7 @@ export class StaffController {
   // company_admin invitations (one or two). The key and the invitation links go by email only, after commit.
   @Post('companies')
   async create(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx((c) => staffUser(c, req)); // 401/403 before any validation answer
+    await this.db.tx((c) => staffUser(c, req, { authOnly: true })); // 401/403 before any validation answer
     const b = parse(newCompany, raw);
     const key = newLicenceKey(), uninstall = token('wbu_');
     const admins = [b.admin_email, b.admin_email_2].filter((e): e is string => !!e).map((email, i) => ({ email, field: i ? 'admin_email_2' : 'admin_email', invite: token('wbi_') }));
@@ -386,7 +387,7 @@ export class StaffController {
 
   @Post('agent-releases')
   async publish(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx((c) => staffUser(c, req));
+    await this.db.tx((c) => staffUser(c, req, { authOnly: true }));
     const b = parse(z.object({
       ...release, min_supported: version, storage_path: z.string().min(1).max(512), sha256: z.string().regex(/^[0-9a-f]{64}$/i),
       signature: z.string().min(1).max(10_000).nullable().optional(), size_bytes: z.number().int().positive(),
@@ -489,7 +490,7 @@ export class StaffController {
          VALUES (NULL, $1, 'super_admin', $2, $3, now() + make_interval(days => $4)) RETURNING id, email, role, expires_at`,
         [b.email, sha256(t), u.id, INVITATION_DAYS],
       );
-      await mailStaffInvitation(t, b.email);
+      if (!c.dryRun) await mailStaffInvitation(t, b.email); // a deferred invite sends nothing
       res.status(201);
       return { data: inv };
     });
@@ -507,7 +508,7 @@ export class StaffController {
         'UPDATE invitations SET token_hash = $2, expires_at = now() + make_interval(days => $3) WHERE id = $1 RETURNING id, email, role, expires_at',
         [inv.id, sha256(t), INVITATION_DAYS],
       );
-      await mailStaffInvitation(t, row.email);
+      if (!c.dryRun) await mailStaffInvitation(t, row.email);
       return { data: row };
     });
   }
@@ -536,7 +537,8 @@ export class StaffController {
       const { rows: staff } = await c.query("SELECT id FROM users WHERE role = 'super_admin' AND disabled_at IS NULL FOR UPDATE");
       const target = staff.find((s) => s.id === idOrNone(id));
       if (!target) throw notFound('User');
-      if (target.id === me.id) throw new ApiError(409, 'CONFLICT', 'You cannot remove yourself');
+      // Approving a removal of yourself is consent (staff-approvals); asking for it is not.
+      if (target.id === me.id && !isReplay(req)) throw new ApiError(409, 'CONFLICT', 'You cannot remove yourself');
       if (staff.length < 2) throw new ApiError(409, 'CONFLICT', 'The last staff member cannot be removed');
       await c.query('UPDATE users SET disabled_at = now() WHERE id = $1', [target.id]);
       await c.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [target.id]);

@@ -3,7 +3,7 @@ import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { FastifyRequest } from 'fastify';
 import { ApiError, sha256, token, Tx } from './core';
-import { deferAsChange, isApprovalRoute, isReplay } from './changes';
+import { deferAsChange, isApprovalRoute, isReplay, isStaffApprovalRoute } from './changes';
 import { tag } from './http';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number, opts: object) => Promise<Buffer>;
@@ -95,13 +95,19 @@ export const TEAM_LEAD = "disabled_at IS NULL AND role_id IN (SELECT id FROM rol
 export const otherAdmins = async (c: Tx, userId: string) =>
   (await c.query("SELECT 1 FROM users WHERE company_id = app_company_id() AND role = 'company_admin' AND disabled_at IS NULL AND id <> $1 LIMIT 1", [userId])).rowCount! > 0;
 
-// Staff routes: super_admin only, in staff scope.
-export async function staffUser(c: Tx, req: FastifyRequest): Promise<User> {
+export const otherStaff = async (c: Tx, userId: string) =>
+  (await c.query("SELECT 1 FROM users WHERE role = 'super_admin' AND disabled_at IS NULL AND id <> $1 LIMIT 1", [userId])).rowCount! > 0;
+
+// Staff routes: super_admin only, in staff scope. Maker-checker (staff-approvals): a staff write waits
+// for another super_admin when there is one. authOnly: a sign-in check before validation, never deferred.
+export async function staffUser(c: Tx, req: FastifyRequest, opts: { authOnly?: boolean } = {}): Promise<User> {
   const t = bearer(req);
   const u = t ? (await c.query('SELECT * FROM auth_session($1)', [sha256(t)])).rows[0] : null;
   if (!u) throw new ApiError(401, 'UNAUTHENTICATED', 'Sign in required');
   if (u.role !== 'super_admin') throw new ApiError(403, 'FORBIDDEN', 'Staff only');
-  return portalUser(c, req, 'none', { allowStaff: true });
+  const user = await portalUser(c, req, 'none', { allowStaff: true });
+  if (!opts.authOnly && isStaffApprovalRoute(req) && !isReplay(req) && await otherStaff(c, user.id)) deferAsChange(c, req, user);
+  return user;
 }
 
 // An employee the caller may see: own company (RLS), and own team for a team-only role. Else 404.

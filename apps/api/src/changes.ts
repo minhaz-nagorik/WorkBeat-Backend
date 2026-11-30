@@ -9,7 +9,8 @@ import { ApiError, config, Tx } from './core';
 import { sendMail } from './mail';
 
 type Resource = 'employee' | 'employee_import' | 'monitoring_settings' | 'pause' | 'device' | 'alert' | 'block_rule' | 'sensitive_domain' | 'productivity_rule'
-  | 'invitation' | 'user' | 'role' | 'company_settings' | 'deployment';
+  | 'invitation' | 'user' | 'role' | 'company_settings' | 'deployment'
+  | 'company' | 'license' | 'custom_domain' | 'password' | 'agent_release' | 'platform_sensitive_domain' | 'staff_invitation' | 'staff_user';
 type Ctx = { c: Tx; params: Record<string, string>; body: any; result: any };
 type Spec = { resource: Resource; action: string; target?: (x: Ctx) => string | null; summary: (x: Ctx) => Promise<string> };
 
@@ -69,7 +70,38 @@ const APPROVAL: Record<string, Spec> = {
   'DELETE /v1/roles/:id': { resource: 'role', action: 'delete', target: id, summary: async (x) => `Delete the role ${await roleName(x, x.params.id)}` },
 };
 
-export const isApprovalRoute = (req: FastifyRequest) => !!APPROVAL[`${req.method} ${req.routeOptions.url}`];
+// Staff writes (staff-approvals): every one waits for a second super_admin. Summaries name a company,
+// domain, version or email only, never tenant data (D41).
+const company = (x: Ctx) => one(x.c, 'SELECT name FROM companies WHERE id = $1', x.params.id).then((r) => r.name ?? 'a company');
+const staffInvitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $1 AND company_id IS NULL', x.params.id).then((r) => r.email ?? 'someone');
+const release = (x: Ctx) => one(x.c, 'SELECT product, platform, version FROM agent_releases WHERE id = $1', x.params.id)
+  .then((r) => (r.version ? `${r.product} ${r.version} for ${r.platform}` : 'a release'));
+const STAFF_APPROVAL: Record<string, Spec> = {
+  'POST /v1/staff/companies': { resource: 'company', action: 'create', summary: async (x) => `Create the company ${x.body?.name} (${x.body?.slug})` },
+  'PATCH /v1/staff/companies/:id': { resource: 'company', action: 'update', target: id, summary: async (x) => `Change the details of ${await company(x)}` },
+  'POST /v1/staff/companies/:id/suspend': { resource: 'company', action: 'suspend', target: id, summary: async (x) => `Suspend ${await company(x)}` },
+  'POST /v1/staff/companies/:id/restore': { resource: 'company', action: 'restore', target: id, summary: async (x) => `Restore ${await company(x)}` },
+  'PATCH /v1/staff/companies/:id/custom-domain': { resource: 'custom_domain', action: 'review', target: id,
+    summary: async (x) => `${x.body?.status === 'active' ? 'Approve' : 'Reject'} the domain ${x.body?.domain} of ${await company(x)}` },
+  'PATCH /v1/staff/companies/:id/license': { resource: 'license', action: 'update', target: id, summary: async (x) => `Change the licence of ${await company(x)}` },
+  'POST /v1/staff/companies/:id/license/reissue': { resource: 'license', action: 'reissue', target: id, summary: async (x) => `Replace the licence key of ${await company(x)}` },
+  'POST /v1/staff/users/:id/temporary-password': { resource: 'password', action: 'reset', target: id,
+    summary: async (x) => `Give ${(await one(x.c, "SELECT email FROM users WHERE id = $1 AND role = 'company_admin'", x.params.id)).email ?? 'a company admin'} a temporary password` },
+  'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
+    summary: async (x) => `Publish ${x.body?.product} ${x.body?.version} for ${x.body?.platform}` },
+  'POST /v1/staff/agent-releases/:id/withdraw': { resource: 'agent_release', action: 'withdraw', target: id, summary: async (x) => `Withdraw ${await release(x)}` },
+  'POST /v1/staff/sensitive-domains': { resource: 'platform_sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a WorkBeat private site` },
+  'DELETE /v1/staff/sensitive-domains/:id': { resource: 'platform_sensitive_domain', action: 'delete', target: id,
+    summary: async (x) => `Stop treating ${(await one(x.c, 'SELECT pattern FROM platform_sensitive_domains WHERE id = $1', x.params.id)).pattern ?? 'a site'} as a WorkBeat private site` },
+  'POST /v1/staff/invitations': { resource: 'staff_invitation', action: 'create', summary: async (x) => `Invite ${x.body?.email} to the WorkBeat staff` },
+  'POST /v1/staff/invitations/:id/resend': { resource: 'staff_invitation', action: 'resend', target: id, summary: async (x) => `Send the staff invitation to ${await staffInvitee(x)} again` },
+  'DELETE /v1/staff/invitations/:id': { resource: 'staff_invitation', action: 'delete', target: id, summary: async (x) => `Cancel the staff invitation to ${await staffInvitee(x)}` },
+  'DELETE /v1/staff/users/:id': { resource: 'staff_user', action: 'delete', target: id, summary: async (x) => `Remove ${await person(x)} from the WorkBeat staff` },
+};
+
+const key = (req: FastifyRequest) => `${req.method} ${req.routeOptions.url}`;
+export const isApprovalRoute = (req: FastifyRequest) => !!APPROVAL[key(req)];
+export const isStaffApprovalRoute = (req: FastifyRequest) => !!STAFF_APPROVAL[key(req)];
 
 // An approved change's replay carries this per-process secret, so it runs instead of waiting again.
 const REPLAY = randomBytes(32).toString('hex');
@@ -88,19 +120,22 @@ export const CHANGE = `ch.id, ch.status, ch.resource, ch.action, ch.target_id, c
   ch.decided_at, ch.reason, ch.error
   FROM changes ch JOIN users rq ON rq.id = ch.requested_by LEFT JOIN users dc ON dc.id = ch.decided_by`;
 
-// Called by portalUser for a write that waits for approval: Db.tx runs the handler, rolls it back,
-// then calls this on the same connection to store the change.
-export function deferAsChange(c: Tx, req: FastifyRequest, user: { id: string; company_id: string }) {
-  const spec = APPROVAL[`${req.method} ${req.routeOptions.url}`];
+// Called by portalUser (company) or staffUser (staff, company_id null) for a write that waits for approval:
+// Db.tx runs the handler, rolls it back, then calls this on the same connection to store the change.
+export function deferAsChange(c: Tx, req: FastifyRequest, user: { id: string; company_id: string | null }) {
+  const staff = user.company_id === null;
+  const spec = (staff ? STAFF_APPROVAL : APPROVAL)[key(req)];
   c.dryRun = async (result: unknown) => {
     await c.query('BEGIN');
     try {
-      await c.tenant(user.company_id);
+      if (staff) await c.query("SELECT set_config('app.scope', 'staff', true)");
+      else await c.tenant(user.company_id!);
       const x: Ctx = { c, params: req.params as Record<string, string>, body: req.body, result };
       const body = typeof req.body === 'string' ? req.body : req.body === undefined ? null : JSON.stringify(req.body);
       const { rows: [{ recent }] } = await c.query(
-        // requested_at bounds it on changes_company (notified_at is set at insert, so equal to requested_at).
-        'SELECT EXISTS (SELECT 1 FROM changes WHERE company_id = app_company_id() AND requested_at > now() - make_interval(mins => $1) AND notified_at > now() - make_interval(mins => $1)) AS recent', [NOTIFY_MINUTES]);
+        // requested_at bounds it on changes_company / changes_staff (notified_at is set at insert, so equal to requested_at).
+        `SELECT EXISTS (SELECT 1 FROM changes WHERE company_id IS NOT DISTINCT FROM $2::uuid AND requested_at > now() - make_interval(mins => $1)
+           AND notified_at > now() - make_interval(mins => $1)) AS recent`, [NOTIFY_MINUTES, user.company_id]);
       const { rows: [{ id: changeId }] } = await c.query(
         `INSERT INTO changes (company_id, resource, action, target_id, summary, method, path, content_type, body, requested_by, notified_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN NULL ELSE now() END) RETURNING id`,
@@ -108,11 +143,14 @@ export function deferAsChange(c: Tx, req: FastifyRequest, user: { id: string; co
          typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : null, body, user.id, recent],
       );
       const { rows: [change] } = await c.query(`SELECT ${CHANGE} WHERE ch.id = $1`, [changeId]);
-      const admins = recent ? [] : (await c.query("SELECT email FROM users WHERE company_id = app_company_id() AND role = 'company_admin' AND disabled_at IS NULL AND id <> $1", [user.id])).rows;
+      const checkers = recent ? [] : (await c.query(staff
+        ? "SELECT email FROM users WHERE role = 'super_admin' AND disabled_at IS NULL AND id <> $1"
+        : "SELECT email FROM users WHERE company_id = app_company_id() AND role = 'company_admin' AND disabled_at IS NULL AND id <> $1", [user.id])).rows;
       await c.query('COMMIT');
-      for (const a of admins)
+      const page = `${config().PORTAL_URL}${staff ? '/staff/approvals' : '/approvals'}`;
+      for (const a of checkers)
         void sendMail(a.email, 'A change is waiting for your approval in WorkBeat',
-          `${change.requested_by.name} asked for a change in WorkBeat:\n\n${change.summary}\n\nReview it on the Approvals page: ${config().PORTAL_URL}/approvals`)
+          `${change.requested_by.name} asked for a change in WorkBeat:\n\n${change.summary}\n\nReview it on the Approvals page: ${page}`)
           .catch(() => console.error(JSON.stringify({ t: new Date(), level: 'error', err: 'change_email_failed' })));
       throw new Accepted(change);
     } catch (e) {

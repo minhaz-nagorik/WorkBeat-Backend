@@ -15,7 +15,7 @@ import { PolicyEvents } from './policy-events';
 import { Storage } from './storage';
 import { StorageController } from './storage.controller';
 import { CronController } from './cron.controller';
-import { ChangesController } from './portal/changes.controller';
+import { ChangesController, StaffChangesController } from './portal/changes.controller';
 import { CompanyController } from './portal/company.controller';
 import { DevicesController } from './portal/devices.controller';
 import { EmployeesController } from './portal/employees.controller';
@@ -78,7 +78,7 @@ class AllErrors implements ExceptionFilter {
 
 @Module({
   controllers: [InstallController, AgentsController, StorageController, SessionController, CompanyController,
-    EmployeesController, DevicesController, PolicyController, ReportsController, StaffController, ChangesController, RolesController, CronController],
+    EmployeesController, DevicesController, PolicyController, ReportsController, StaffController, ChangesController, StaffChangesController, RolesController, CronController],
   providers: [
     { provide: Db, useValue: db },
     { provide: Storage, useValue: storage },

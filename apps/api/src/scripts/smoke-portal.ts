@@ -60,7 +60,7 @@ async function staff() {
   await staffRoutes(l.token, me.id);
 }
 
-const COMPANY_KEYS = ['created_at', 'custom_domain', 'custom_domain_checked_at', 'custom_domain_status', 'expired_blocking_grace_days', 'id', 'key_last4',
+const COMPANY_KEYS = ['created_at', 'custom_domain', 'custom_domain_checked_at', 'custom_domain_status', 'data_retention_days', 'expired_blocking_grace_days', 'id', 'key_last4',
   'mrr_estimate', 'name', 'plan', 'screenshot_tier', 'seat_limit', 'seats_used', 'slug', 'status', 'suspended_reason', 'trial_ends_at'];
 
 // Staff API (admin round 4). STAFF_TARGET_SLUG names a throwaway company: its key is reissued and it becomes Enterprise.
@@ -159,15 +159,90 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
   assert.equal(expect(await call('POST', '/v1/invitations/lookup', undefined, { token: tok }), 200).company_name, null);
   const acc = expect(await call('POST', '/v1/invitations/accept', undefined, { token: tok, name: 'Smoke Staff', password: 'correct horse battery' }), 201);
   assert.equal(acc.token, undefined, 'staff accept issues no session');
-  expect(await call('POST', '/v1/auth/login', undefined, { email, password: 'correct horse battery' }), 200);
+  const t2 = expect(await call('POST', '/v1/auth/login', undefined, { email, password: 'correct horse battery' }), 200).token;
   expect(await call('DELETE', `/v1/staff/users/${myId}`, t), 409, 'CONFLICT');
-  expect(await call('DELETE', `/v1/staff/users/${acc.user.id}`, t), 204);
+  await staffMakerChecker(t, t2, adminToken);
+  // Back to one staff member: t asks, t2 approves its own removal.
+  const rm = expect(await call('DELETE', `/v1/staff/users/${acc.user.id}`, t), 202).change;
+  assert.equal(rm.resource, 'staff_user');
+  expect(await call('POST', `/v1/staff/changes/${rm.id}/approve`, t), 403, 'FORBIDDEN');
+  assert.equal(expect(await call('POST', `/v1/staff/changes/${rm.id}/approve`, t2), 200).change.status, 'approved');
+  expect(await call('GET', '/v1/staff/team', t2), 401);
   expect(await call('DELETE', `/v1/staff/users/${acc.user.id}`, t), 404, 'NOT_FOUND');
   const inv2 = expect(await call('POST', '/v1/staff/invitations', t, { email: `staff2-${run}@example.test` }), 201);
   expect(await call('DELETE', `/v1/staff/invitations/${inv2.id}`, t), 204);
   ok('staff team: invite, resend, accept without session, remove, cancel');
 
   await staffRound5(t);
+}
+
+// staff-approvals: with two staff members every staff write waits for the other one.
+async function staffMakerChecker(t: string, t2: string, adminToken?: string) {
+  const host = `mc-${run}.example.com`;
+  const sites = async () => expect(await call('GET', '/v1/staff/sensitive-domains', t), 200) as any[];
+  expect(await call('POST', '/v1/staff/sensitive-domains', t, { pattern: '*.bank' }), 422); // validated, never stored
+  const a = expect(await call('POST', '/v1/staff/sensitive-domains', t, { pattern: host }), 202).change;
+  const b = expect(await call('POST', '/v1/staff/sensitive-domains', t, { pattern: host }), 202).change;
+  assert.equal(a.status, 'pending'); assert.equal(a.resource, 'platform_sensitive_domain'); assert.equal(a.summary, `Make ${host} a WorkBeat private site`);
+  assert.ok(!(await sites()).some((x) => x.pattern === host), 'nothing applied while pending');
+  expect(await call('POST', `/v1/staff/changes/${a.id}/approve`, t), 403, 'FORBIDDEN');
+  const done = expect(await call('POST', `/v1/staff/changes/${a.id}/approve`, t2), 200).change;
+  assert.equal(done.status, 'approved'); assert.notEqual(done.decided_by.id, done.requested_by.id);
+  const site = (await sites()).find((x) => x.pattern === host);
+  assert.ok(site, 'applied on approval');
+  expect(await call('POST', `/v1/staff/changes/${a.id}/reject`, t2), 409, 'CONFLICT');
+  const failed = expect(await call('POST', `/v1/staff/changes/${b.id}/approve`, t2), 200).change;
+  assert.equal(failed.status, 'failed'); assert.equal(failed.error.code, 'CONFLICT');
+  ok('staff maker-checker: 202 pending, 422 not stored, no self-approval, approve applies, 409 decided, failed replay');
+
+  const del = expect(await call('DELETE', `/v1/staff/sensitive-domains/${site.id}`, t), 202).change;
+  assert.equal(expect(await call('POST', `/v1/staff/changes/${del.id}/reject`, t2, { reason: 'keep it' }), 200).change.reason, 'keep it');
+  const del2 = expect(await call('DELETE', `/v1/staff/sensitive-domains/${site.id}`, t), 202).change;
+  expect(await call('DELETE', `/v1/staff/changes/${del2.id}`, t2), 404, 'NOT_FOUND');
+  expect(await call('DELETE', `/v1/staff/changes/${del2.id}`, t), 204);
+  expect(await call('DELETE', `/v1/staff/changes/${del2.id}`, t), 409, 'CONFLICT');
+  const del3 = expect(await call('DELETE', `/v1/staff/sensitive-domains/${site.id}`, t2), 202).change;
+  expect(await call('POST', `/v1/staff/changes/${del3.id}/approve`, t), 200);
+  assert.ok(!(await sites()).some((x) => x.id === site.id));
+  ok('staff maker-checker: reject with reason, cancel only by the requester, either staff member may ask');
+
+  const e3 = `staff3-${run}@example.test`;
+  const inv = expect(await call('POST', '/v1/staff/invitations', t, { email: e3 }), 202).change;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!readdirSync(OUTBOX).some((n) => n.includes(e3)), 'a deferred invitation sends no email');
+  expect(await call('POST', `/v1/staff/changes/${inv.id}/approve`, t2), 200);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(inviteToken(e3), 'approval sends the invitation');
+  const open = expect(await call('GET', '/v1/staff/team', t), 200).invitations.find((x: any) => x.email === e3);
+  const rev = expect(await call('DELETE', `/v1/staff/invitations/${open.id}`, t), 202).change;
+  expect(await call('POST', `/v1/staff/changes/${rev.id}/approve`, t2), 200);
+  ok('staff maker-checker: a deferred invitation emails only after approval');
+
+  const mcSlug = `mc-${run}`, mcAdmin = `mc-admin-${run}@example.test`;
+  const co = { name: `MC ${run}`, slug: mcSlug, plan: 'starter', seat_limit: 3, screenshot_tier: 'off', status: 'active', timezone: 'Asia/Dhaka', admin_email: mcAdmin };
+  assert.deepEqual((await call('POST', '/v1/staff/companies', t, { ...co, timezone: 'Mars/Base' })).json.fields, ['timezone']);
+  const mk = expect(await call('POST', '/v1/staff/companies', t, co), 202).change;
+  assert.equal(mk.summary, `Create the company MC ${run} (${mcSlug})`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!readdirSync(OUTBOX).some((n) => n.includes(mcAdmin)), 'a deferred company sends no email');
+  assert.ok(!(expect(await call('GET', `/v1/staff/companies?q=${mcSlug}`, t), 200).items.length), 'no company while pending');
+  expect(await call('POST', `/v1/staff/changes/${mk.id}/approve`, t2), 200);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(inviteToken(mcAdmin), 'approval emails the Company Admin');
+  const made = expect(await call('GET', `/v1/staff/companies?q=${mcSlug}`, t), 200).items[0];
+  const ri = expect(await call('POST', `/v1/staff/companies/${made.id}/license/reissue`, t), 202).change;
+  assert.equal(expect(await call('GET', `/v1/staff/companies/${made.id}`, t), 200).key_last4, made.key_last4, 'the old key stays while pending');
+  expect(await call('POST', `/v1/staff/changes/${ri.id}/approve`, t2), 200);
+  assert.notEqual(expect(await call('GET', `/v1/staff/companies/${made.id}`, t), 200).key_last4, made.key_last4, 'approval replaces the key');
+  ok('staff maker-checker: company create and licence reissue wait, then apply and email once');
+
+  const STAFF = ['company', 'license', 'custom_domain', 'password', 'agent_release', 'platform_sensitive_domain', 'staff_invitation', 'staff_user'];
+  const list = expect(await call('GET', '/v1/staff/changes', t), 200) as any[];
+  assert.ok(list.some((x) => x.id === a.id) && list.every((x) => STAFF.includes(x.resource)), 'staff list holds staff changes only');
+  assert.ok((expect(await call('GET', '/v1/staff/changes?status=rejected', t), 200) as any[]).every((x) => x.status === 'rejected'));
+  expect(await call('GET', '/v1/staff/changes?status=bogus', t), 422);
+  if (adminToken) expect(await call('GET', '/v1/staff/changes', adminToken), 403, 'FORBIDDEN');
+  ok('staff changes list: staff only, filter, 422, company users 403');
 }
 
 // Admin round 5: staff create a company; a Company Admin's temporary password.
@@ -624,4 +699,6 @@ async function main() {
   if (process.env.STAFF1_EMAIL) await staff();
   console.log('\nall portal checks passed against', BASE);
 }
-main().catch((e) => { console.error('FAIL', e.message); process.exit(1); });
+// SMOKE_ONLY=staff: only the staff area (needs STAFF1_*), e.g. to check staff-approvals alone.
+(process.env.SMOKE_ONLY === 'staff' ? staff().then(() => console.log('\nstaff checks passed against', BASE)) : main())
+  .catch((e) => { console.error('FAIL', e.message); process.exit(1); });

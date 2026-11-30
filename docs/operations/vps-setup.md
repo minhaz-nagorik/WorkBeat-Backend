@@ -96,12 +96,10 @@ sudo apt update && sudo apt -y upgrade
 sudo apt -y install git curl rsync nginx certbot python3-certbot-nginx rclone fail2ban unattended-upgrades
 ```
 
-**PostgreSQL 17** (same version as your Mac; Ubuntu's own is 16):
+**PostgreSQL 16** (Ubuntu 24.04's own version; the migrations need nothing newer):
 
 ```bash
-sudo apt -y install postgresql-common
-sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-sudo apt -y install postgresql-17
+sudo apt -y install postgresql
 ```
 
 **Node 24 and pnpm:**
@@ -111,7 +109,7 @@ curl -fsSL https://deb.nodesource.com/setup_24.x | sudo bash -
 sudo apt -y install nodejs
 sudo corepack enable
 corepack prepare pnpm@10.0.0 --activate
-node -v && pnpm -v                  # should print v24.x and 10.0.0
+node -v && pnpm -v                  # v24.x and 10.0.0 (the repo pins pnpm 10; CI uses the same)
 ```
 
 Stop automatic reboots (you choose when the server restarts):
@@ -193,7 +191,7 @@ PostgreSQL only listens on the server itself. Leave it like that.
 sudo useradd -r -s /usr/sbin/nologin workbeat
 sudo mkdir -p /var/lib/workbeat/storage /etc/workbeat
 sudo chown workbeat /var/lib/workbeat/storage
-openssl rand -base64 32              # = <ENCRYPTION_KEY>  (only if starting fresh, see below)
+openssl rand -base64 32              # = <ENCRYPTION_KEY>
 sudo nano /etc/workbeat/api.env
 ```
 
@@ -227,8 +225,8 @@ sudo grep CRON_SECRET /etc/workbeat/api.env      # check: CRON_SECRET= followed 
 > the same value. To change it: replace the line in `api.env`, redo Part 10's first line, then
 > `sudo systemctl restart workbeat-api`.
 
-> **SECRETS_ENCRYPTION_KEY:** if you will copy your local data (Part 7, option B), use the **same**
-> value as in your Mac's `apps/api/.env`. A different key makes every stored licence unreadable.
+> **SECRETS_ENCRYPTION_KEY** encrypts licence keys in the database. Save it in your password manager:
+> lose it and every stored licence is unreadable, backups included.
 
 Lock the file so only the app can read it:
 
@@ -240,9 +238,9 @@ Every command below that needs the settings uses `node --env-file=/etc/workbeat/
 
 ---
 
-## Part 7. Fill the database (pick A or B)
+## Part 7. Fill the database
 
-### A. Start empty (clean production)
+Production starts empty; no local data is copied.
 
 **VPS:**
 
@@ -254,31 +252,6 @@ sudo -u workbeat node --env-file=/etc/workbeat/api.env dist/scripts/seed.js --st
 ```
 
 The last line prints your staff login password **once**. Save it.
-
-### B. Copy your local data (keeps the companies you have now)
-
-**Your Mac** (stop your local API first so nothing changes during the copy):
-
-```bash
-cd ~/Documents/work/WorkBeat/WorkBeat-Backend
-pg_dump -Fc workbeat_dev > ~/wb.dump
-scp ~/wb.dump deploy@<VPS IP>:/tmp/
-rsync -a apps/api/storage/agents/ deploy@<VPS IP>:/tmp/agents/
-```
-
-**VPS:**
-
-```bash
-sudo -u postgres psql workbeat -c "CREATE ROLE workbeat_api NOLOGIN"
-sudo -u postgres psql workbeat -c "CREATE ROLE wb_api LOGIN PASSWORD '<API_PW>' IN ROLE workbeat_api"
-sudo -u postgres pg_restore --no-owner -d workbeat /tmp/wb.dump
-sudo rsync -a /tmp/agents/ /var/lib/workbeat/storage/agents/ && sudo chown -R workbeat /var/lib/workbeat/storage
-cd /opt/workbeat/WorkBeat-Backend/apps/api
-sudo -u workbeat node --env-file=/etc/workbeat/api.env dist/scripts/migrate.js
-```
-
-Old screenshots stay in your dev R2 bucket. Either use the same bucket in `api.env`, or copy them over
-with `rclone sync`.
 
 ---
 
