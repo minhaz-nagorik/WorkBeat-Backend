@@ -4,9 +4,24 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ADMIN, ALL, TEAM_LEAD, bearer, hashPassword, idOrNone, INVITATION_DAYS, newSession, portalUser, User, verifyPassword } from '../auth';
 import { ApiError, config, Db, parse, sha256, token, Tx } from '../core';
+import { baseUrl } from '../http';
 import { sendMail } from '../mail';
+import { Storage } from '../storage';
 
 const RESET_MINUTES = 30;
+// How-to videos, uploaded once under guides/ in the R2 bucket (guide-videos). Nothing in the API writes or deletes them.
+type Guide = { key: string; title: string; path: string };
+const ROLE_GUIDE: Record<string, Guide> = {
+  super_admin: { key: 'workbeat-admin', title: 'How to use the WorkBeat staff console', path: 'guides/workbeat-admin.mp4' },
+  company_admin: { key: 'company-admin', title: 'How to use WorkBeat as a Company Admin', path: 'guides/company-admin.mp4' },
+};
+// For everyone who installs WorkBeat: staff, Company Admins and roles with the deployment permission.
+const INSTALL_GUIDES: Guide[] = [
+  { key: 'install-macos-latest', title: 'Install WorkBeat on a Mac (macOS 13 or newer)', path: 'guides/install-macos-latest.mp4' },
+  { key: 'install-macos-12', title: 'Install WorkBeat on a Mac (macOS 12)', path: 'guides/install-macos-12.mp4' },
+  { key: 'install-windows', title: 'Install WorkBeat on Windows', path: 'guides/install-windows.mp4' },
+];
+const GUIDE_URL_SECONDS = 6 * 3600;
 
 const password = z.string().min(10).max(200);
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -51,7 +66,7 @@ async function assertAnotherAdmin(c: Tx, userId: string) {
 
 @Controller('v1')
 export class SessionController {
-  constructor(@Inject(Db) private db: Db) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Storage) private storage: Storage) {}
 
   @Post('auth/login')
   @HttpCode(200)
@@ -140,6 +155,17 @@ export class SessionController {
   @Get('me')
   async getMe(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => ({ data: await me(c, await portalUser(c, req, ALL, { allowStaff: true, passwordChange: true })) }));
+  }
+
+  @Get('guides')
+  async guides(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, ALL, { allowStaff: true });
+      const installs = u.role !== 'member' || u.permissions?.includes('deployment');
+      const list = [...(ROLE_GUIDE[u.role] ? [ROLE_GUIDE[u.role]] : []), ...(installs ? INSTALL_GUIDES : [])];
+      const exp = Math.floor(Date.now() / 1000) + GUIDE_URL_SECONDS;
+      return { data: list.map((g) => ({ key: g.key, title: g.title, url: this.storage.sign(baseUrl(req), 'GET', 'screenshots', g.path, exp), expires_at: new Date(exp * 1000) })) };
+    });
   }
 
   @Post('invitations/lookup')
