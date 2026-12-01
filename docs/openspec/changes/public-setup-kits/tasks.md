@@ -1,0 +1,8 @@
+> **Read first — this task list is not the requirement.**
+> Capabilities: `public-setup-kits`
+> The requirements are in [`specs/`](specs/). Run `cd docs && openspec show public-setup-kits`.
+
+## 1. Public setup kits
+
+- [x] 1.1 `GET /v1/setup/{os}` redirect to a presigned R2 link, with a test
+- [ ] 1.2 Upload `setup/WorkBeat-Setup-mac.zip` and `setup/WorkBeat-Setup-windows.zip` to the screenshots bucket

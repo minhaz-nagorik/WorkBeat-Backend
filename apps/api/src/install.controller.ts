@@ -1,5 +1,5 @@
 // /health, the Downloader's /license/validate, and the agent's enroll. No deactivate route (B35); the uninstaller uses POST /v1/agents/uninstall (B36).
-import { Body, Controller, Get, Headers, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { enrollBody, licenseValidateBody, LIMITS, normaliseLicenceKey } from './contract';
 import { ApiError, Db, fromDbError, parse, sha256, token } from './core';
@@ -7,6 +7,8 @@ import { billingError, newestRelease } from './device';
 import { tamperAlert } from './mail';
 import { Storage } from './storage';
 import { baseUrl, tag } from './http';
+
+const SETUP_KITS = new Map([['mac', 'setup/WorkBeat-Setup-mac.zip'], ['windows', 'setup/WorkBeat-Setup-windows.zip']]);
 
 @Controller()
 export class InstallController {
@@ -20,6 +22,16 @@ export class InstallController {
     } catch {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Database unreachable');
     }
+  }
+
+  // public-setup-kits: the website's download buttons. The kits sit in the private screenshots bucket under
+  // setup/, so a 10-minute presigned redirect hands out only these two keys and the bucket stays closed.
+  @Get('v1/setup/:os')
+  setupKit(@Param('os') os: string, @Req() req: FastifyRequest, @Res() res: FastifyReply) {
+    const path = SETUP_KITS.get(os);
+    if (!path) throw new ApiError(404, 'NOT_FOUND', 'Not found');
+    const exp = Math.floor(Date.now() / 1000) + 600; // R2 checks expiry at request start, so a slow 250 MB download still finishes
+    return res.header('Cache-Control', 'no-store').redirect(this.storage.sign(baseUrl(req), 'GET', 'screenshots', path, exp), 302);
   }
 
   // enroll-devices/license-validation. Step 1: company + employees. Step 2 (employee_id): + token.
