@@ -30,6 +30,10 @@ export class InstallController {
   setupKit(@Param('os') os: string, @Req() req: FastifyRequest, @Res() res: FastifyReply) {
     const path = SETUP_KITS.get(os);
     if (!path) throw new ApiError(404, 'NOT_FOUND', 'Not found');
+    res.header('Access-Control-Allow-Origin', '*'); // lets the website read a 403 and show its snackbar
+    // shortcut: exact IPs only, no CIDR ranges; add range matching if the office gets a block of addresses.
+    const allowed = (process.env.SETUP_KIT_ALLOWED_IPS ?? '').split(',').map((ip) => ip.trim()).filter(Boolean);
+    if (!allowed.includes(req.ip.replace(/^::ffff:/, ''))) throw new ApiError(403, 'FORBIDDEN', 'This IP is not recognised');
     const exp = Math.floor(Date.now() / 1000) + 600; // R2 checks expiry at request start, so a slow 250 MB download still finishes
     return res.header('Cache-Control', 'no-store').redirect(this.storage.sign(baseUrl(req), 'GET', 'screenshots', path, exp), 302);
   }

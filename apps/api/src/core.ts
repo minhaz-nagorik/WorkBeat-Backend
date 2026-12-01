@@ -21,6 +21,7 @@ const env = z
     EMAIL_FROM: z.string().default('WorkBeat <noreply@tryworkbeat.com>'),
     PORTAL_URL: z.string().url().default('http://159.223.37.216:8081'), // links in emails; local .env sets localhost
     CRON_SECRET: z.string().min(32).optional(), // X-Cron-Secret for /cron/*; unset: every cron call is 401
+    SETUP_KIT_ALLOWED_IPS: z.string().default(''), // comma-separated office IPs for /v1/setup/*; unset: every download is refused
   })
   .safeParse(process.env);
 

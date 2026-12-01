@@ -5,6 +5,7 @@ The public website needs Mac and Windows download buttons for the setup kits (re
 ## What Changes
 
 - New unauthenticated `GET /v1/setup/{os}` (`mac`, `windows`) answers `302` to a presigned R2 URL for a fixed key.
+- Only IPs in the new `SETUP_KIT_ALLOWED_IPS` setting get the link; others get `403 FORBIDDEN` "This IP is not recognised".
 - No contract change for the agents; `GET /v1/downloads` is unchanged.
 
 ## Capabilities
