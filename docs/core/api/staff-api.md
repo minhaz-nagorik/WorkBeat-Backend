@@ -302,7 +302,6 @@ Response `200`: array<object> (fields derived from `agent_releases` unless noted
 | id | uuid | (derived) |
 | product | enum(agent\|downloader) | (derived) |
 | platform | enum(macos\|windows) | (derived) |
-| arch | enum(universal\|x64\|arm64) | (derived) |
 | version | string | `x.y.z` (derived) |
 | min_supported | string | `x.y.z` (derived) |
 | storage_path | string | (derived) |
@@ -312,7 +311,6 @@ Response `200`: array<object> (fields derived from `agent_releases` unless noted
 | release_notes | string \| null | (derived) |
 | published_by | uuid | (derived) |
 | released_at | ISO-8601 datetime | (derived) |
-| withdrawn_at | ISO-8601 datetime \| null | named by the spec |
 
 Errors: none route-specific.
 
@@ -324,27 +322,21 @@ Request:
 | field | type | required | notes |
 |---|---|---|---|
 | platform | enum(macos\|windows) | yes | |
-| version | string | yes | `x.y.z`; the API looks for `agents/{platform}/{arch}/{version}/WorkBeat.pkg` (`universal`) or `.msi` (`x64`, `arm64`) |
+| version | string | yes | `x.y.z`; the API looks for `agents/{platform}/{version}/WorkBeat.pkg` or `.msi`, one package per platform (B41) |
 | release_notes | string | no | nullable |
 
-Response `201`: `{ data: [release, …] }`, one `agent` release per architecture found, with `min_supported` = `version` and `size_bytes`, `sha256` read from R2 by the API; `signature` null.
+Response `201`: `{ data: [release] }`, one `agent` release for the platform, with `min_supported` = `version` and `size_bytes`, `sha256` read from R2 by the API; `signature` null.
 Errors:
 
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | company roles |
-| 409 | `CONFLICT` | that platform and version is already published |
+| 409 | `CONFLICT` | `version` is not above the platform's newest release (B41); also when approved, if a higher one was published meanwhile |
 | 422 | `VALIDATION_FAILED` | no package uploaded at the version's key |
 
-Notes: sets `published_by` = caller. An `agent` release raises every company's `policy_version`, so devices fetch the new `min_agent_version` and update package. Global minimum per platform = greatest `min_supported` among live `agent` releases with that platform's highest `version`.
+Notes: sets `published_by` = caller. An `agent` release raises every company's `policy_version`, so devices fetch the new `min_agent_version` and update package. Global minimum per platform = the `min_supported` of its newest `agent` release, which is that version (B41: only the newest is supported).
 
-### `POST /v1/staff/agent-releases/:id/withdraw`
-Roles: super_admin · Spec: [`agent-releases`][agent-releases]
-Pull a broken release.
-Request: none.
-Response `200`: the release.
-Errors: `404 NOT_FOUND` (derived).
-Notes: sets `withdrawn_at`; withdrawing again returns it unchanged. A withdrawn release is never offered for download or update; the newest live one is. Withdrawing an `agent` release raises every company's `policy_version`.
+Releases are never withdrawn (B41): `POST /v1/staff/agent-releases/:id/withdraw` answers `404`. A bad build is replaced by publishing a newer version.
 
 ---
 

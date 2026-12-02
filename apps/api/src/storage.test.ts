@@ -29,17 +29,27 @@ test('agent package links are R2 GETs under agents/, the same all day (B40, B16)
   const s = new Storage({ endpoint: 'https://acc.r2.cloudflarestorage.com', accessKeyId: 'AK', secretAccessKey: 'SK', bucket: 'b' });
   const day = Date.UTC(2026, 11, 2) / 1000, exp = day + 2 * 86400;
   t.mock.timers.enable({ apis: ['Date'], now: (day + 9 * 3600) * 1000 });
-  const morning = s.sign('http://h', 'GET', 'agents', 'macos/universal/1.4.0/WorkBeat.pkg', exp);
+  const morning = s.sign('http://h', 'GET', 'agents', 'macos/1.4.0/WorkBeat.pkg', exp);
   t.mock.timers.setTime((day + 17 * 3600) * 1000);
-  const evening = s.sign('http://h', 'GET', 'agents', 'macos/universal/1.4.0/WorkBeat.pkg', exp);
+  const evening = s.sign('http://h', 'GET', 'agents', 'macos/1.4.0/WorkBeat.pkg', exp);
   assert.equal(morning, evening);
   const u = new URL(morning);
   assert.equal(u.host, 'acc.r2.cloudflarestorage.com');
-  assert.equal(u.pathname, '/b/agents/macos/universal/1.4.0/WorkBeat.pkg');
+  assert.equal(u.pathname, '/b/agents/macos/1.4.0/WorkBeat.pkg');
   assert.equal(u.searchParams.get('X-Amz-Date'), '20261202T000000Z');
   assert.equal(u.searchParams.get('X-Amz-Expires'), String(2 * 86400));
-  assert.throws(() => s.sign('http://h', 'PUT', 'agents', 'macos/universal/1.4.0/WorkBeat.pkg', exp));
+  assert.throws(() => s.sign('http://h', 'PUT', 'agents', 'macos/1.4.0/WorkBeat.pkg', exp));
   assert.throws(() => s.sign('http://h', 'GET', 'agents', '../x.pkg', exp));
+});
+
+test('the Mac update link is signed now and lasts only the seconds given (B42)', (t) => {
+  const s = new Storage({ endpoint: 'https://acc.r2.cloudflarestorage.com', accessKeyId: 'AK', secretAccessKey: 'SK', bucket: 'b' });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 2, 9, 30) });
+  const u = new URL(s.signPackage('macos/1.4.0/WorkBeat.pkg', 300));
+  assert.equal(u.pathname, '/b/agents/macos/1.4.0/WorkBeat.pkg');
+  assert.equal(u.searchParams.get('X-Amz-Date'), '20261202T093000Z');
+  assert.equal(u.searchParams.get('X-Amz-Expires'), '300');
+  assert.throws(() => s.signPackage('../x.pkg', 300));
 });
 
 test('digest reads an uploaded package once for its size and SHA-256, null when absent (B40)', async (t) => {
@@ -50,8 +60,8 @@ test('digest reads an uploaded package once for its size and SHA-256, null when 
     asked.push(new URL(url).pathname);
     return url.includes('/1.4.0/') ? new Response(bytes) : new Response(null, { status: 404 });
   });
-  const d = await s.digest('agents', 'macos/universal/1.4.0/WorkBeat.pkg');
+  const d = await s.digest('agents', 'macos/1.4.0/WorkBeat.pkg');
   assert.deepEqual(d, { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
-  assert.equal(await s.digest('agents', 'macos/universal/1.5.0/WorkBeat.pkg'), null);
-  assert.deepEqual(asked, ['/b/agents/macos/universal/1.4.0/WorkBeat.pkg', '/b/agents/macos/universal/1.5.0/WorkBeat.pkg']);
+  assert.equal(await s.digest('agents', 'macos/1.5.0/WorkBeat.pkg'), null);
+  assert.deepEqual(asked, ['/b/agents/macos/1.4.0/WorkBeat.pkg', '/b/agents/macos/1.5.0/WorkBeat.pkg']);
 });

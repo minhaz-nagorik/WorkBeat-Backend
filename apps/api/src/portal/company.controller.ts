@@ -185,17 +185,17 @@ export class CompanyController {
     });
   }
 
-  // Newest non-withdrawn release per product, platform and arch, with a signed link.
+  // Newest release per product and platform, with a signed link (B41: one package per platform).
   @Get('downloads')
   async downloads(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'deployment');
       const { rows } = await c.query(
-        'SELECT product, platform, arch, version, size_bytes, sha256, storage_path FROM agent_releases WHERE withdrawn_at IS NULL',
+        'SELECT product, platform, version, size_bytes, sha256, storage_path FROM agent_releases',
       );
       const newest = new Map<string, any>();
       for (const r of rows) {
-        const k = `${r.product}/${r.platform}/${r.arch}`;
+        const k = `${r.product}/${r.platform}`;
         if (!newest.has(k) || cmpVersion(r.version, newest.get(k).version) > 0) newest.set(k, r);
       }
       const exp = Math.floor(Date.now() / 1000) + DOWNLOAD_URL_SECONDS;
@@ -210,7 +210,7 @@ export class CompanyController {
   async agentVersions(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'deployment');
-      const { rows } = await c.query("SELECT DISTINCT platform, version FROM agent_releases WHERE product = 'agent' AND withdrawn_at IS NULL");
+      const { rows } = await c.query("SELECT DISTINCT platform, version FROM agent_releases WHERE product = 'agent'");
       const out: Record<string, string[]> = { macos: [], windows: [] };
       for (const r of rows) out[r.platform].push(r.version);
       for (const k of Object.keys(out)) out[k].sort((a, b) => cmpVersion(b, a));

@@ -1,11 +1,11 @@
 // Uploads an agent build to R2 where staff publishing looks for it (B40, docs/operations/upload-agent-to-r2.md):
 //   pnpm upload-agent <WorkBeat Setup kit .zip | WorkBeat.pkg> macos <x.y.z>
-//   pnpm upload-agent <file.msi> windows <x.y.z> <x64|arm64>
-// A Mac Setup kit carries the agent package (Mac CHANGELOG 140): the package goes to agents/ for updates and the
-// kit to setup/WorkBeat-Setup-mac.zip for new installs, so one upload serves both. The package key is never
-// replaced (agents refuse any other hash); the kit key is, each release. On a Mac the build's own version must
-// equal <x.y.z>, or the agent would install it again and again. Uses the API's R2 keys from .env; never prints
-// a signed URL.
+//   pnpm upload-agent <WorkBeat.msi> windows <x.y.z>
+// One package per platform serves every computer of it (B41). A Mac Setup kit carries the agent package (Mac
+// CHANGELOG 140): the package goes to agents/ for updates and the kit to setup/WorkBeat-Setup-mac.zip for new
+// installs, so one upload serves both. The package key is never replaced (agents refuse any other hash); the kit
+// key is, each release. On a Mac the build's own version must equal <x.y.z>, or the agent would install it again
+// and again. Uses the API's R2 keys from .env; never prints a signed URL.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { presign } from '../storage';
 
-const [file, platform, version, arch = platform === 'macos' ? 'universal' : ''] = process.argv.slice(2);
-const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <file.msi> windows <x.y.z> <x64|arm64>';
+const [file, platform, version, extra] = process.argv.slice(2);
+const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeat.msi> windows <x.y.z>';
 export const MAC_KIT_KEY = 'setup/WorkBeat-Setup-mac.zip'; // SETUP_KITS in install.controller.ts
 
 const e = process.env as Record<string, string>;
@@ -57,13 +57,12 @@ export function packageVersion(pkg: string, work: string): string {
 }
 
 async function main() {
-  if (!file || !/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(usage);
-  if (!(platform === 'macos' ? arch === 'universal' : platform === 'windows' && ['x64', 'arm64'].includes(arch))) throw new Error(usage);
+  if (!file || !/^\d+\.\d+\.\d+$/.test(version ?? '') || !['macos', 'windows'].includes(platform) || extra) throw new Error(usage);
   const lower = file.toLowerCase();
   const kit = platform === 'macos' && lower.endsWith('.zip');
   const ext = platform === 'macos' ? '.pkg' : '.msi';
   if (!kit && !lower.endsWith(ext)) throw new Error(platform === 'macos' ? 'macos needs the Setup kit .zip or a .pkg' : 'windows needs a .msi file');
-  const key = `agents/${platform}/${arch}/${version}/WorkBeat${ext}`; // packagePath in staff.controller.ts
+  const key = `agents/${platform}/${version}/WorkBeat${ext}`; // packagePath in staff.controller.ts
   if (await exists(key)) throw new Error(`${key} already exists: build with a new version number`);
 
   const work = mkdtempSync(join(tmpdir(), 'workbeat-upload-'));

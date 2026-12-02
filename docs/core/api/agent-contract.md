@@ -22,13 +22,14 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
 | Agent service | `POST /agents/screenshots` | `X-Device-Key`, `Idempotency-Key` | Request a signed upload URL for screenshot `id`; then `PUT` the JPEG; then `POST /agents/screenshots/:id/confirm`. Optional `thumb_bytes` (≤ 256 KB) also returns `thumb_upload_url` for a small JPEG used on timeline tiles; a missing or wrong thumbnail never fails the screenshot (19 Nov 2026) |
 | Agent service | `POST /agents/tamper` | `X-Device-Key` | One tamper event, sent as soon as detected; `id` is its idempotency key (D24) |
 | Uninstaller | `POST /agents/uninstall` | `X-Device-Key` | After the uninstall token passes: frees the seat, marks the device `uninstalled`, clears the key; `204`. Accepts a released key at any time; never `402` (B36) |
-| Agent service | `GET` the signed `update_package_url` from policy | signed URL | Self-update (D40) |
+| Agent service (Mac) | `GET /agents/update-package` | `X-Device-Key` | Self-update (B42): `{ version, sha256, url, expires_at }` for the newest macOS release; `url` is an R2 GET signed at the request, valid 300 s. JSON, never a redirect. `404 NOT_FOUND` for a non-Mac device or no release |
+| Agent service | `GET` the signed `update_package_url` from policy | signed URL | Self-update (D40). Windows, and Macs from before Mac CHANGELOG 147; the Mac then downloads its route's `url` with no WorkBeat header |
 
 ## Payload fields
 
 - **Licence validation:** step 1 sends nothing but the header and returns `company_name` and
-  `employees[]` (`id`, `name`, `email`, `department`). Step 2 sends `employee_id`, `os` and `arch`
-  and also returns `enrollment_token` (single-use, 24 h), `package_url` (short-lived signed) and
+  `employees[]` (`id`, `name`, `email`, `department`). Step 2 sends `employee_id` and `os` (older
+  Setups also send `arch`, accepted and unused: one package per platform, B41) and also returns `enrollment_token` (single-use, 24 h), `package_url` (short-lived signed) and
   `package_sha256` (B8).
 - **Enroll request:** `hostname`, `os` (`macos` \| `windows`), `os_version`, `arch`, `model`,
   `serial_number`, `hardware_id` (device ID the agent produces, format open — Q10), `agent_version`,

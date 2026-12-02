@@ -17,6 +17,19 @@
 - [x] 2.3 `smoke:portal` release section (written; not yet run against a live API with R2)
 - [x] 2.4 Migration 0026: drop `agent_releases_macos_signed`, which refused every macOS publish (found in the local update test, 2 Dec)
 
+## 2b. One agent per platform, no withdraw (B41)
+
+- [x] 2.5 Migration 0027: drop `agent_releases.arch` and `withdrawn_at` (withdrawn rows and duplicate Windows rows removed first, pending withdraw requests cancelled); `UNIQUE (product, platform, version)`
+- [x] 2.6 Publish, package choice, downloads and `upload-agent` by platform only; keys `agents/{platform}/{version}/`
+- [x] 2.8 A publish must be above the platform's newest release (409 on `version`)
+- [x] 2.7 Remove the withdraw route and its approval entry; smoke, self-checks, API docs
+
+## 2c. Update link on request, Mac only (B42)
+
+- [x] 2.9 `GET /v1/agents/update-package`: device key, macOS only, JSON with a 300-second link signed at the request; `Storage.signPackage`
+- [x] 2.10 Unit test of the short link; agent contract, staff/agent docs, B42
+- [ ] 2.11 Once no Mac reports a version from before Mac CHANGELOG 147, stop sending `update_package_url` to Macs
+
 ## 3. Checks and docs
 
 - [x] 3.1 Unit tests: stable R2 URL, agents key

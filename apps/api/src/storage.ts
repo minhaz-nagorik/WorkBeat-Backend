@@ -55,6 +55,11 @@ export class Storage {
       download ? { 'response-content-disposition': `attachment; filename="${download}"`, 'response-content-type': 'image/jpeg' } : undefined);
   }
 
+  // The Mac agent's update link (B42): signed now and short-lived, handed out only when the agent asks for it.
+  signPackage(path: string, seconds: number) {
+    return this.r2Url('GET', 'agents', path, seconds);
+  }
+
   private r2Url(method: string, bucket: Bucket, path: string, expires: number, headers?: Record<string, string>,
     query?: Record<string, string>, date = new Date()) {
     if (!SAFE_PATH.test(path) || path.split('/').some((p) => p === '..' || p === '.')) throw new Error('bad storage path');

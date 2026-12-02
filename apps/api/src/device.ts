@@ -87,12 +87,11 @@ export function cmpVersion(a: string, b: string) {
   return 0;
 }
 
-// Newest non-withdrawn agent release for a platform (macOS ships one universal .pkg).
-export async function newestRelease(c: Tx, os: string, arch: string) {
+// Newest agent release for a platform: one package serves every computer of it, whatever its processor (B41).
+export async function newestRelease(c: Tx, os: string) {
   const { rows } = await c.query(
-    `SELECT version, min_supported, storage_path, sha256 FROM agent_releases
-      WHERE product = 'agent' AND platform = $1 AND arch = $2 AND withdrawn_at IS NULL`,
-    [os, os === 'macos' ? 'universal' : arch],
+    `SELECT version, min_supported, storage_path, sha256 FROM agent_releases WHERE product = 'agent' AND platform = $1`,
+    [os],
   );
   return rows.sort((x, y) => cmpVersion(y.version, x.version))[0] ?? null;
 }

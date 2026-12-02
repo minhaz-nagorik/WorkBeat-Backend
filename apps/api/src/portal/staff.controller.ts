@@ -40,8 +40,8 @@ const licencePatch = z.object({
 const conflict = (field: string, msg: string) => new ApiError(409, 'CONFLICT', msg, { fields: [field] });
 const version = z.string().regex(/^\d+\.\d+\.\d+$/);
 // B40: where developers upload a build, under agents/ in R2.
-const packagePath = (platform: string, arch: string, v: string) => `${platform}/${arch}/${v}/WorkBeat.${platform === 'macos' ? 'pkg' : 'msi'}`;
-const RELEASE = 'id, product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by, released_at, withdrawn_at';
+const packagePath = (platform: string, v: string) => `${platform}/${v}/WorkBeat.${platform === 'macos' ? 'pkg' : 'msi'}`; // one per platform (B41)
+const RELEASE = 'id, product, platform, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by, released_at';
 // seatsFor: a company ID parameter, so one company's read counts only its own devices (0016).
 const COMPANY = (seatsFor = 'NULL') => `SELECT c.id, c.name, c.slug, l.plan, l.seat_limit, coalesce(s.seats_used, 0) AS seats_used, l.screenshot_tier, c.status,
     c.suspended_reason, c.custom_domain, c.custom_domain_status, l.trial_ends_at, c.created_at, l.key_last4,
@@ -50,7 +50,6 @@ const COMPANY = (seatsFor = 'NULL') => `SELECT c.id, c.name, c.slug, l.plan, l.s
 
 // An estimate for the staff list; invoices stay in Stripe.
 const withMrr = (r: any) => ({ ...r, mrr_estimate: r.status === 'active' ? Math.round(r.seats_used * (1 + TIER_ADDON[r.screenshot_tier]) * 100) / 100 : 0 });
-const archOk = (platform: string, arch: string) => (platform === 'macos' ? arch === 'universal' : arch !== 'universal');
 const notFound = (what: string) => new ApiError(404, 'NOT_FOUND', `${what} not found`);
 
 async function company(c: Tx, id: string) {
@@ -397,57 +396,39 @@ export class StaffController {
     });
   }
 
-  // B40: developers upload a build to R2 at agents/{platform}/{arch}/{version}/WorkBeat.{pkg|msi}; staff set only
-  // the version. Every architecture found becomes a release that is also the minimum, so every older agent updates.
+  // B40, B41: developers upload a build to R2 at agents/{platform}/{version}/WorkBeat.{pkg|msi}, one per platform;
+  // staff set only the version. It becomes the release and the minimum, so every older agent updates. Releases
+  // are never withdrawn: only the newest is supported, and a bad build is replaced by a newer one.
   @Post('agent-releases')
   async publish(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
-    // Sign-in, then the body, then a published version, all before reading the packages (which can take a
+    // Sign-in, then the body, then a published version, all before reading the package (which can take a
     // minute); the INSERT's UNIQUE still decides a race.
     const b = await this.db.tx(async (c) => {
       await staffUser(c, req, { authOnly: true });
       const b = parse(z.object({
         platform: z.enum(['macos', 'windows']), version, release_notes: z.string().max(10_000).nullable().optional(),
       }), raw);
-      const { rows: [dup] } = await c.query("SELECT 1 FROM agent_releases WHERE product = 'agent' AND platform = $1 AND version = $2", [b.platform, b.version]);
-      if (dup) throw conflict('version', `${b.platform} ${b.version} is already published`);
+      // Only the newest is supported (B41): a version at or below it would never be offered. Runs again on approval.
+      const { rows } = await c.query("SELECT version FROM agent_releases WHERE product = 'agent' AND platform = $1", [b.platform]);
+      const current = rows.map((r) => r.version as string).sort((x, y) => cmpVersion(y, x))[0];
+      if (current && cmpVersion(b.version, current) <= 0) {
+        throw conflict('version', `${b.platform} ${current} is the current release: publish a higher version`);
+      }
       return b;
     });
-    const found: { arch: string; path: string; size: number; sha256: string }[] = [];
-    for (const arch of b.platform === 'macos' ? ['universal'] : ['x64', 'arm64']) {
-      const path = packagePath(b.platform, arch, b.version);
-      const d = await this.storage.digest('agents', path);
-      if (d) found.push({ arch, path, ...d });
-    }
-    if (!found.length) throw new ApiError(422, 'VALIDATION_FAILED',
-      `No package uploaded at agents/${packagePath(b.platform, b.platform === 'macos' ? 'universal' : 'x64', b.version)}`, { fields: ['version'] });
+    const path = packagePath(b.platform, b.version);
+    const d = await this.storage.digest('agents', path);
+    if (!d) throw new ApiError(422, 'VALIDATION_FAILED', `No package uploaded at agents/${path}`, { fields: ['version'] });
     return this.db.tx(async (c) => {
       const u = await staffUser(c, req);
-      const data = [];
-      for (const f of found) {
-        const { rows: [r] } = await c.query( // UNIQUE (product, platform, arch, version) → 409
-          `INSERT INTO agent_releases (product, platform, arch, version, min_supported, storage_path, sha256, size_bytes, release_notes, published_by)
-           VALUES ('agent', $1, $2, $3, $3, $4, $5, $6, $7, $8) RETURNING ${RELEASE}`,
-          [b.platform, f.arch, b.version, f.path, f.sha256, f.size, b.release_notes ?? null, u.id],
-        );
-        data.push(r);
-      }
+      const { rows: [r] } = await c.query( // UNIQUE (product, platform, version) → 409
+        `INSERT INTO agent_releases (product, platform, version, min_supported, storage_path, sha256, size_bytes, release_notes, published_by)
+         VALUES ('agent', $1, $2, $2, $3, $4, $5, $6, $7) RETURNING ${RELEASE}`,
+        [b.platform, b.version, path, d.sha256, d.size, b.release_notes ?? null, u.id],
+      );
       await bumpAllPolicies(c);
       res.status(201);
-      return { data };
-    });
-  }
-
-  @Post('agent-releases/:id/withdraw')
-  @HttpCode(200)
-  async withdraw(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.db.tx(async (c) => {
-      await staffUser(c, req);
-      const { rows: [r] } = await c.query(`SELECT ${RELEASE} FROM agent_releases WHERE id = $1 FOR UPDATE`, [idOrNone(id)]);
-      if (!r) throw notFound('Release');
-      if (r.withdrawn_at) return { data: r };
-      const { rows: [w] } = await c.query(`UPDATE agent_releases SET withdrawn_at = now() WHERE id = $1 RETURNING ${RELEASE}`, [r.id]);
-      if (w.product === 'agent') await bumpAllPolicies(c);
-      return { data: w };
+      return { data: [r] };
     });
   }
 

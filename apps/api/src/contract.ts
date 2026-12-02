@@ -16,6 +16,7 @@ export const LIMITS = {
   windowPastMs: 8 * 24 * 3600 * 1000, // B7
   windowFutureMs: 24 * 3600 * 1000,
   releasedUploadDays: 7, // D45
+  updateLinkSeconds: 300, // B42: the Mac update link; R2 checks it when the download starts, so a slow one still finishes
   releasedUploadUntilHours: 24, // D38
   duplicateHeartbeatMinutes: 15, // D46
   // B37: a bucket with this many software-only samples (90 s of 10 min) or unattributed samples raises synthetic_input.

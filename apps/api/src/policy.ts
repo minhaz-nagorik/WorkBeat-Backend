@@ -9,7 +9,7 @@ export type Policy = { body: string; etag: string };
 // Call inside the device's snapshot transaction, after authDevice.
 export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base: string): Promise<Policy> {
   const { rows: [p] } = await c.query(
-    `SELECT d.os, d.arch, d.agent_version, c.idle_threshold_seconds, c.min_agent_version, c.uninstall_token_hash,
+    `SELECT d.os, d.agent_version, c.idle_threshold_seconds, c.min_agent_version, c.uninstall_token_hash,
             c.notice_text, c.notice_version, l.screenshot_tier, tier_interval(l.screenshot_tier) AS tier_min, s.activity, s.app_usage, s.window_titles,
             s.website_visits, s.screenshot_interval_seconds
        FROM devices d JOIN companies c ON c.id = d.company_id JOIN licenses l ON l.company_id = c.id
@@ -25,7 +25,7 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
     ),
     c.query(`SELECT pause_id, starts_at, ends_at FROM ${PAUSES_OF} WHERE ends_at > now() ORDER BY starts_at, pause_id`, [dev.employee_id]),
   ]);
-  const rel = await newestRelease(c, p.os, p.arch);
+  const rel = await newestRelease(c, p.os);
   let minVersion: string | null = p.min_agent_version;
   if (rel && (!minVersion || cmpVersion(rel.min_supported, minVersion) > 0)) minVersion = rel.min_supported;
   // Re-signed once per UTC day so the ETag only moves daily for it (B16).

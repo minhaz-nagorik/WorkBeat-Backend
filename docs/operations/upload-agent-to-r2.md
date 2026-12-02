@@ -8,11 +8,12 @@ Two steps, by two people (B40):
    required version: every older agent of that platform updates itself on its next policy fetch.
    Publishing waits for a second staff member's approval.
 
+There is one agent per platform (B41): one `.pkg` for every Mac and one `.msi` for every Windows computer.
+
 | Platform | R2 key (screenshots bucket) |
 |---|---|
-| Mac | `agents/macos/universal/{version}/WorkBeat.pkg` |
-| Windows x64 | `agents/windows/x64/{version}/WorkBeat.msi` |
-| Windows ARM64 | `agents/windows/arm64/{version}/WorkBeat.msi` |
+| Mac | `agents/macos/{version}/WorkBeat.pkg` |
+| Windows | `agents/windows/{version}/WorkBeat.msi` |
 
 `{version}` is `x.y.z` and **must be the version the build itself reports**. A build that reports a lower
 version than its key will be installed again and again.
@@ -34,7 +35,7 @@ spctl -a -vv -t install .build/pkg/WorkBeat.pkg             # must say source=No
 
 ### Windows
 
-Use the release MSI for each architecture. Upload only the MSI, never a kit zip.
+Use the release MSI. Upload only the MSI, never a kit zip.
 
 ---
 
@@ -46,8 +47,7 @@ From the backend, on a Mac, with its own R2 keys in `apps/api/.env`:
 cd WorkBeat-Backend/apps/api
 pnpm upload-agent "/path/to/WorkBeat Setup.zip" macos 1.4.0     # Mac: the Setup kit (recommended)
 pnpm upload-agent /path/to/WorkBeat.pkg macos 1.4.0             # Mac: the package alone
-pnpm upload-agent /path/to/WorkBeat-x64.msi windows 1.4.0 x64
-pnpm upload-agent /path/to/WorkBeat-arm64.msi windows 1.4.0 arm64
+pnpm upload-agent /path/to/WorkBeat.msi windows 1.4.0
 ```
 
 **The Mac Setup kit serves both cases with one upload.** The kit carries `WorkBeat.pkg` inside
@@ -55,7 +55,7 @@ pnpm upload-agent /path/to/WorkBeat-arm64.msi windows 1.4.0 arm64
 
 | File | R2 key | Used by |
 |---|---|---|
-| the package from inside the kit | `agents/macos/universal/{version}/WorkBeat.pkg` | existing Macs, when they update themselves |
+| the package from inside the kit | `agents/macos/{version}/WorkBeat.pkg` | existing Macs, when they update themselves |
 | the whole kit | `setup/WorkBeat-Setup-mac.zip` | new Macs, installed by IT with Setup |
 
 The kit key is replaced on every release; the package key never is. The kit goes live for new installs
@@ -81,5 +81,5 @@ does not stop you replacing a published file, so check the version first.
 WorkBeat Admin → Agent releases → enter the platform and version → a second staff member approves.
 `422` on `version` means no file is at the key. `409` means that version is already published.
 
-Withdrawing a release stops computers that have not updated yet; computers already on it stay on it. To
-undo a bad build, upload a fixed one under a higher version and publish that.
+Only the newest version of each platform is supported, and a release cannot be withdrawn (B41). To undo a
+bad build, upload a fixed one under a higher version and publish that: every computer moves to it.

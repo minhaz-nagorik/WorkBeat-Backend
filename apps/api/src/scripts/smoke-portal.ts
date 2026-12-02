@@ -141,22 +141,23 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
   const env = process.env as Record<string, string>;
   const r2 = (method: string, key: string) => presign({ method, host: new URL(env.R2_ENDPOINT).host, path: `/${env.R2_SCREENSHOTS_BUCKET}/${key}`,
     region: 'auto', accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, date: new Date(), expires: 300 });
-  const key = `agents/windows/x64/${v}/WorkBeat.msi`;
+  const key = `agents/windows/${v}/WorkBeat.msi`; // one MSI for every Windows computer (B41)
   const bytes = Buffer.from('smoke package ' + run);
   expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 422);
   assert.equal((await fetch(r2('PUT', key), { method: 'PUT', body: bytes })).status, 200);
   expect(await call('POST', '/v1/staff/agent-releases/upload-url', t, { platform: 'windows', version: v }), 404);
   const [r, ...more] = expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 201);
-  assert.equal(more.length, 0, 'only the x64 MSI was uploaded');
-  assert.equal(r.arch, 'x64'); assert.equal(r.min_supported, v); assert.equal(r.size_bytes, bytes.length);
+  assert.equal(more.length, 0, 'one release per platform');
+  assert.equal(r.arch, undefined); assert.equal(r.min_supported, v); assert.equal(r.size_bytes, bytes.length);
   assert.equal(r.sha256, createHash('sha256').update(bytes).digest('hex'));
   expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 409, 'CONFLICT');
+  const lower = '0.0.0'; // at or below the current release: refused before R2 is read (B41)
+  expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: lower }), 409, 'CONFLICT');
   assert.ok(expect(await call('GET', '/v1/staff/agent-releases', t), 200).some((x: any) => x.id === r.id));
-  const w = expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 200);
-  assert.ok(w.withdrawn_at);
-  assert.equal(expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 200).withdrawn_at, w.withdrawn_at);
+  expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 404); // releases are never withdrawn (B41)
+  // The 0.0.x release stays in the smoke database (no withdraw); any real version is newer.
   await fetch(r2('DELETE', key), { method: 'DELETE' });
-  ok('agent releases: publish by version from R2, hash read by the API, minimum = version, 409, withdraw twice');
+  ok('agent releases: publish by version from R2, hash read by the API, minimum = version, 409 at or below current, no withdraw');
 
   const email = `staff-${run}@example.test`;
   const inv = expect(await call('POST', '/v1/staff/invitations', t, { email }), 201);

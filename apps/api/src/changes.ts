@@ -79,8 +79,6 @@ const APPROVAL: Record<string, Spec> = {
 // domain, version or email only, never tenant data (D41).
 const company = (x: Ctx) => one(x.c, 'SELECT name FROM companies WHERE id = $1', x.params.id).then((r) => r.name ?? 'a company');
 const staffInvitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $1 AND company_id IS NULL', x.params.id).then((r) => r.email ?? 'someone');
-const release = (x: Ctx) => one(x.c, 'SELECT product, platform, version FROM agent_releases WHERE id = $1', x.params.id)
-  .then((r) => (r.version ? `${r.product} ${r.version} for ${r.platform}` : 'a release'));
 const STAFF_APPROVAL: Record<string, Spec> = {
   'POST /v1/staff/companies': { resource: 'company', action: 'create', summary: async (x) => `Create the company ${x.body?.name} (${x.body?.slug})` },
   'PATCH /v1/staff/companies/:id': { resource: 'company', action: 'update', target: id, summary: async (x) => `Change the details of ${await company(x)}` },
@@ -96,7 +94,6 @@ const STAFF_APPROVAL: Record<string, Spec> = {
     summary: async (x) => `Give ${(await one(x.c, "SELECT email FROM users WHERE id = $1 AND role = 'company_admin'", x.params.id)).email ?? 'a company admin'} a temporary password` },
   'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
     summary: async (x) => `Publish WorkBeat ${x.body?.version} for ${x.body?.platform === 'macos' ? 'Mac' : 'Windows'} and update every computer to it` },
-  'POST /v1/staff/agent-releases/:id/withdraw': { resource: 'agent_release', action: 'withdraw', target: id, summary: async (x) => `Withdraw ${await release(x)}` },
   'POST /v1/staff/sensitive-domains': { resource: 'platform_sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a WorkBeat private site` },
   'DELETE /v1/staff/sensitive-domains/:id': { resource: 'platform_sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${(await one(x.c, 'SELECT pattern FROM platform_sensitive_domains WHERE id = $1', x.params.id)).pattern ?? 'a site'} as a WorkBeat private site` },
