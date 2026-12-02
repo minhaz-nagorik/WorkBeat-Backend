@@ -19,7 +19,7 @@ const env = z
     PORT: z.coerce.number().int().default(3000),
     RESEND_API_KEY: z.string().optional(), // unset: emails go to STORAGE_DIR/outbox (local only)
     EMAIL_FROM: z.string().default('WorkBeat <noreply@tryworkbeat.com>'),
-    PORTAL_URL: z.string().url().default('http://159.223.37.216:8081'), // links in emails; local .env sets localhost
+    PORTAL_URL: z.string().url().default('https://console.tryworkbeat.com'), // links in emails; local .env sets localhost
     CRON_SECRET: z.string().min(32).optional(), // X-Cron-Secret for /cron/*; unset: every cron call is 401
     SETUP_KIT_ALLOWED_IPS: z.string().default(''), // comma-separated office IPs for /v1/setup/*; unset: every download is refused
   })
