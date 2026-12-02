@@ -395,7 +395,6 @@ set -e
 d=$(date -u +%F)
 mkdir -p /var/backups/workbeat
 sudo -u postgres pg_dump -Fc workbeat > /var/backups/workbeat/db-$d.dump
-tar -C /var/lib/workbeat/storage -czf /var/backups/workbeat/agents-$d.tgz agents
 rclone --config /home/deploy/.config/rclone/rclone.conf copy /var/backups/workbeat r2:workbeat-backups/
 find /var/backups/workbeat -mtime +3 -delete
 rclone --config /home/deploy/.config/rclone/rclone.conf delete r2:workbeat-backups --min-age 30d

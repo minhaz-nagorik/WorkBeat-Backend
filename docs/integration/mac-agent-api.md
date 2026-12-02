@@ -91,7 +91,7 @@ Step 2 request `{ "employee_id": "cd6e…", "os": "macos", "arch": "arm64" }` �
 
 ```json
 { "enrollment_token": "wbe_…", "expires_at": "2026-11-17T07:09:03.304Z",
-  "package_url": "https://…/v1/storage/agents/…?exp=…&sig=…", "package_sha256": "9f2c…" }
+  "package_url": "https://<account>.r2.cloudflarestorage.com/…?X-Amz-…", "package_sha256": "9f2c…" }
 ```
 
 `package_url` is a signed plain `GET` (no headers), valid 1 hour. It and `package_sha256` are

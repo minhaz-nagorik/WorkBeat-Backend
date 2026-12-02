@@ -4,9 +4,10 @@
 // Reads invitation emails from STORAGE_DIR/outbox, so run it against a local API without RESEND_API_KEY.
 // Writes test users, employees, rules and one device into the admin's company.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { presign } from '../storage';
 
 const BASE = (process.env.BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const OUTBOX = join(process.env.STORAGE_DIR ?? './storage', 'outbox');
@@ -135,23 +136,27 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
     ok('staff company actions: suspend, restore, grace, name and retention, plan, seats, tier, status, reissue key and uninstall token');
   }
 
-  const rel = { product: 'downloader', platform: 'windows', arch: 'x64', version: `0.0.${Date.now() % 100000}` };
-  expect(await call('POST', '/v1/staff/agent-releases/upload-url', t, { ...rel, arch: 'universal' }), 422);
-  const up = expect(await call('POST', '/v1/staff/agent-releases/upload-url', t, rel), 200);
+  // B40: a developer uploads the MSI to R2 (with the API's own R2 keys, as the upload guide does); staff set the version.
+  const v = `0.0.${Date.now() % 100000}`;
+  const env = process.env as Record<string, string>;
+  const r2 = (method: string, key: string) => presign({ method, host: new URL(env.R2_ENDPOINT).host, path: `/${env.R2_SCREENSHOTS_BUCKET}/${key}`,
+    region: 'auto', accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, date: new Date(), expires: 300 });
+  const key = `agents/windows/x64/${v}/WorkBeat.msi`;
   const bytes = Buffer.from('smoke package ' + run);
-  assert.equal((await fetch(up.upload_url, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: bytes })).status, 200);
-  const sha = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
-  const body = { ...rel, min_supported: '0.0.0', storage_path: up.storage_path, sha256: sha, size_bytes: bytes.length };
-  expect(await call('POST', '/v1/staff/agent-releases', t, { ...body, size_bytes: bytes.length + 1 }), 422);
-  expect(await call('POST', '/v1/staff/agent-releases', t, { ...body, signature: '' }), 422);
-  const r = expect(await call('POST', '/v1/staff/agent-releases', t, body), 201);
-  assert.equal(r.signature, null);
-  expect(await call('POST', '/v1/staff/agent-releases', t, body), 409, 'CONFLICT');
+  expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 422);
+  assert.equal((await fetch(r2('PUT', key), { method: 'PUT', body: bytes })).status, 200);
+  expect(await call('POST', '/v1/staff/agent-releases/upload-url', t, { platform: 'windows', version: v }), 404);
+  const [r, ...more] = expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 201);
+  assert.equal(more.length, 0, 'only the x64 MSI was uploaded');
+  assert.equal(r.arch, 'x64'); assert.equal(r.min_supported, v); assert.equal(r.size_bytes, bytes.length);
+  assert.equal(r.sha256, createHash('sha256').update(bytes).digest('hex'));
+  expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 409, 'CONFLICT');
   assert.ok(expect(await call('GET', '/v1/staff/agent-releases', t), 200).some((x: any) => x.id === r.id));
   const w = expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 200);
   assert.ok(w.withdrawn_at);
   assert.equal(expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 200).withdrawn_at, w.withdrawn_at);
-  ok('agent releases: upload URL, unsigned Windows, size check, 409, withdraw twice');
+  await fetch(r2('DELETE', key), { method: 'DELETE' });
+  ok('agent releases: publish by version from R2, hash read by the API, minimum = version, 409, withdraw twice');
 
   const email = `staff-${run}@example.test`;
   const inv = expect(await call('POST', '/v1/staff/invitations', t, { email }), 201);

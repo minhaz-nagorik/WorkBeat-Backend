@@ -95,7 +95,7 @@ const STAFF_APPROVAL: Record<string, Spec> = {
   'POST /v1/staff/users/:id/temporary-password': { resource: 'password', action: 'reset', target: id,
     summary: async (x) => `Give ${(await one(x.c, "SELECT email FROM users WHERE id = $1 AND role = 'company_admin'", x.params.id)).email ?? 'a company admin'} a temporary password` },
   'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
-    summary: async (x) => `Publish ${x.body?.product} ${x.body?.version} for ${x.body?.platform}` },
+    summary: async (x) => `Publish WorkBeat ${x.body?.version} for ${x.body?.platform === 'macos' ? 'Mac' : 'Windows'} and update every computer to it` },
   'POST /v1/staff/agent-releases/:id/withdraw': { resource: 'agent_release', action: 'withdraw', target: id, summary: async (x) => `Withdraw ${await release(x)}` },
   'POST /v1/staff/sensitive-domains': { resource: 'platform_sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a WorkBeat private site` },
   'DELETE /v1/staff/sensitive-domains/:id': { resource: 'platform_sensitive_domain', action: 'delete', target: id,

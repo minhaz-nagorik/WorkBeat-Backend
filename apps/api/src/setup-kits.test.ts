@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { InstallController } from './install.controller';
 import { Storage } from './storage';
 
-const storage = new Storage('/tmp/x', Buffer.alloc(32, 7).toString('base64'), { endpoint: 'https://acc.r2.cloudflarestorage.com', accessKeyId: 'AK', secretAccessKey: 'SK', bucket: 'shots' });
+const storage = new Storage({ endpoint: 'https://acc.r2.cloudflarestorage.com', accessKeyId: 'AK', secretAccessKey: 'SK', bucket: 'shots' });
 const ctl = new InstallController({} as any, storage);
 const req = (ip: string) => ({ protocol: 'https', host: 'api.x', ip }) as any;
 const res = () => { const r: any = { headers: {}, header(k: string, v: string) { r.headers[k] = v; return r; }, redirect(url: string, code: number) { r.url = url; r.code = code; return r; } }; return r; };

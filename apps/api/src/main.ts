@@ -13,7 +13,6 @@ import type { LogCtx } from './http';
 import { InstallController } from './install.controller';
 import { PolicyEvents } from './policy-events';
 import { Storage } from './storage';
-import { StorageController } from './storage.controller';
 import { CronController } from './cron.controller';
 import { ChangesController, StaffChangesController } from './portal/changes.controller';
 import { CompanyController } from './portal/company.controller';
@@ -29,8 +28,6 @@ import { StaffController } from './portal/staff.controller';
 // Unauthenticated routes that guess secrets get the tight per-IP limit.
 const TIGHT = ['/v1/license/validate', '/v1/auth/', '/api/v1/license/validate', '/v1/invitations/'];
 
-const AGENT_PACKAGE_MAX_BYTES = 300 * 1024 * 1024;
-
 // 401s to device-key requests per IP in the current minute (rate-limiting). Agents connect directly, so
 // the IP is theirs; portal traffic comes through the web platform's proxy (one IP for everyone), never counted.
 // shortcut: per process; with several API instances each counts its own. Move to a shared store if that matters.
@@ -43,7 +40,7 @@ const failsOf = (ip: string) => {
 
 const cfg = config();
 const db = new Db(cfg.DATABASE_URL);
-const storage = new Storage(cfg.STORAGE_DIR, cfg.SECRETS_ENCRYPTION_KEY, {
+const storage = new Storage({
   endpoint: cfg.R2_ENDPOINT, accessKeyId: cfg.R2_ACCESS_KEY_ID, secretAccessKey: cfg.R2_SECRET_ACCESS_KEY, bucket: cfg.R2_SCREENSHOTS_BUCKET,
 });
 const policyEvents = PolicyEvents.forDb(db, storage);
@@ -78,7 +75,7 @@ class AllErrors implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [InstallController, AgentsController, StorageController, SessionController, CompanyController, CompanyPausesController,
+  controllers: [InstallController, AgentsController, SessionController, CompanyController, CompanyPausesController,
     EmployeesController, DevicesController, PolicyController, ReportsController, StaffController, ChangesController, StaffChangesController, RolesController, CronController],
   providers: [
     { provide: Db, useValue: db },
@@ -107,10 +104,7 @@ async function main() {
 
   f.addHook('onRoute', (r) => {
     if (r.url === '/v1/agents/activity') r.bodyLimit = LIMITS.activityBodyBytes;
-    if (r.url.startsWith('/v1/storage/agents')) r.bodyLimit = AGENT_PACKAGE_MAX_BYTES;
   });
-  // shortcut: the whole installer is buffered in memory; stream to disk (or presign S3) if packages grow past ~100 MB.
-  f.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
   f.addContentTypeParser('text/csv', { parseAs: 'string', bodyLimit: 2 * 1024 * 1024 }, (_req, body, done) => done(null, body)); // employee import
   f.addHook('onRequest', async (req, reply) => {
     reply.header('X-Request-Id', req.id);
