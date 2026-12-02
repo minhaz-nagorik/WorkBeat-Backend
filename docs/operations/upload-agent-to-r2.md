@@ -40,17 +40,35 @@ Use the release MSI for each architecture. Upload only the MSI, never a kit zip.
 
 ## 2. Upload
 
-From the backend, with its own R2 keys in `apps/api/.env`:
+From the backend, on a Mac, with its own R2 keys in `apps/api/.env`:
 
 ```bash
 cd WorkBeat-Backend/apps/api
-pnpm upload-agent /path/to/WorkBeat.pkg macos 1.4.0
+pnpm upload-agent "/path/to/WorkBeat Setup.zip" macos 1.4.0     # Mac: the Setup kit (recommended)
+pnpm upload-agent /path/to/WorkBeat.pkg macos 1.4.0             # Mac: the package alone
 pnpm upload-agent /path/to/WorkBeat-x64.msi windows 1.4.0 x64
 pnpm upload-agent /path/to/WorkBeat-arm64.msi windows 1.4.0 arm64
 ```
 
-It uploads to the key from the table, refuses a version that is already in R2, and prints the size and
-SHA-256. Then tell the admin the platform and version.
+**The Mac Setup kit serves both cases with one upload.** The kit carries `WorkBeat.pkg` inside
+`WorkBeat Setup.app/Contents/Resources/`. The command takes it out and uploads:
+
+| File | R2 key | Used by |
+|---|---|---|
+| the package from inside the kit | `agents/macos/universal/{version}/WorkBeat.pkg` | existing Macs, when they update themselves |
+| the whole kit | `setup/WorkBeat-Setup-mac.zip` | new Macs, installed by IT with Setup |
+
+The kit key is replaced on every release; the package key never is. The kit goes live for new installs
+as soon as it is uploaded, before the version is published: a new Mac then starts on it.
+
+The command refuses:
+
+- a version already in R2;
+- a package whose own version (set from `agentVersion` by `build-pkg.sh`) is not the version typed, since
+  such a build would be installed again and again (`already_installed`);
+- a `.zip` that is not a Setup kit.
+
+It prints the size and SHA-256 of what it uploaded. Then tell the admin the platform and version.
 
 **Alternative, no terminal:** Cloudflare dashboard → R2 → the screenshots bucket → create the folders of
 the key exactly → Upload `WorkBeat.pkg` / `WorkBeat.msi`. The dashboard limit is 300 MB per file, and it
