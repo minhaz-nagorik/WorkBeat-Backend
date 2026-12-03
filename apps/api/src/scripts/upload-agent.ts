@@ -22,7 +22,7 @@ export const MAC_KIT_KEY = 'setup/WorkBeat-Setup-mac.zip'; // SETUP_KITS in inst
 export const MAC_TEAM_ID = '37Q2WF67T5'; // updatePackageTeamID in the Mac agent's shared/constants.json
 
 const e = process.env as Record<string, string>;
-const url = (method: string, key: string) => presign({ method, host: new URL(e.R2_ENDPOINT).host, scheme: e.R2_ENDPOINT.startsWith('http:') ? 'http' : 'https', path: `/${e.R2_SCREENSHOTS_BUCKET}/${key}`,
+const url = (method: string, key: string) => presign({ method, host: new URL(e.R2_ENDPOINT).host, path: `/${e.R2_SCREENSHOTS_BUCKET}/${key}`,
   region: 'auto', accessKeyId: e.R2_ACCESS_KEY_ID, secretAccessKey: e.R2_SECRET_ACCESS_KEY, date: new Date(), expires: 3600 });
 
 async function exists(key: string) {

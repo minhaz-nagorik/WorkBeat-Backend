@@ -19,7 +19,6 @@ const enc = (v: string) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => '%' 
 export function presign(o: {
   method: string; host: string; path: string; region: string; accessKeyId: string; secretAccessKey: string;
   date: Date; expires: number; headers?: Record<string, string>; query?: Record<string, string>;
-  scheme?: 'https' | 'http'; // http only for a local stand-in endpoint; the scheme is not signed
 }) {
   const amzDate = o.date.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const scope = `${amzDate.slice(0, 8)}/${o.region}/s3/aws4_request`;
@@ -34,7 +33,7 @@ export function presign(o: {
   const creq = [o.method, uri, query, names.map((h) => `${h}:${lower[h]}\n`).join(''), names.join(';'), 'UNSIGNED-PAYLOAD'].join('\n');
   const sts = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(creq).digest('hex')].join('\n');
   const kSign = [amzDate.slice(0, 8), o.region, 's3', 'aws4_request'].reduce<Buffer>((k, v) => hmac(k, v), Buffer.from('AWS4' + o.secretAccessKey));
-  return `${o.scheme ?? 'https'}://${o.host}${uri}?${query}&X-Amz-Signature=${hmac(kSign, sts).toString('hex')}`;
+  return `https://${o.host}${uri}?${query}&X-Amz-Signature=${hmac(kSign, sts).toString('hex')}`;
 }
 
 export class Storage {
@@ -66,8 +65,7 @@ export class Storage {
     if (!SAFE_PATH.test(path) || path.split('/').some((p) => p === '..' || p === '.')) throw new Error('bad storage path');
     const r2 = this.r2;
     const key = bucket === 'agents' ? `agents/${path}` : path;
-    const endpoint = new URL(r2.endpoint);
-    return presign({ method, host: endpoint.host, scheme: endpoint.protocol === 'http:' ? 'http' : 'https', path: `/${r2.bucket}/${key}`, region: 'auto',
+    return presign({ method, host: new URL(r2.endpoint).host, path: `/${r2.bucket}/${key}`, region: 'auto',
       accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, date, expires, headers, query });
   }
 
