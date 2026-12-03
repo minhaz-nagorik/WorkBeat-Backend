@@ -29,6 +29,8 @@
 
 - [x] 2.9 `GET /v1/agents/update-package`: device key, macOS only, JSON with a 300-second link signed at the request; `Storage.signPackage`
 - [x] 2.10 Unit test of the short link; agent contract, staff/agent docs, B42
+- [x] 2.12 B43: `GET /v1/agents/update-package/{os}` for `macos` and `windows`, the old route removed; Windows releases are `WorkBeatSetup.exe` (`packagePath`, `upload-agent`, smoke scripts, docs)
+- [ ] 2.13 Run `pnpm smoke` and `pnpm smoke:portal` against a database with the B43 routes
 - [ ] 2.11 Once no Mac reports a version from before Mac CHANGELOG 147, stop sending `update_package_url` to Macs
 
 ## 3. Checks and docs

@@ -8,12 +8,13 @@ Two steps, by two people (B40):
    required version: every older agent of that platform updates itself on its next policy fetch.
    Publishing waits for a second staff member's approval.
 
-There is one agent per platform (B41): one `.pkg` for every Mac and one `.msi` for every Windows computer.
+There is one agent per platform (B41): one `.pkg` for every Mac and one `WorkBeatSetup.exe` for every Windows
+computer. Setup carries the x64 and ARM64 MSIs and installs the PC's own (B43).
 
 | Platform | R2 key (screenshots bucket) |
 |---|---|
 | Mac | `agents/macos/{version}/WorkBeat.pkg` |
-| Windows | `agents/windows/{version}/WorkBeat.msi` |
+| Windows | `agents/windows/{version}/WorkBeatSetup.exe` |
 
 `{version}` is `x.y.z` and **must be the version the build itself reports**. A build that reports a lower
 version than its key would be installed three times on every Mac and then given up (`install_gave_up`).
@@ -35,7 +36,8 @@ spctl -a -vv -t install .build/pkg/WorkBeat.pkg             # must say source=No
 
 ### Windows
 
-Use the release MSI. Upload only the MSI, never a kit zip.
+Use the release `WorkBeatSetup.exe` from `installer/build.ps1` (it holds both MSIs). Upload only that exe, never a
+kit zip or an MSI alone.
 
 ---
 
@@ -47,7 +49,7 @@ From the backend, on a Mac, with its own R2 keys in `apps/api/.env`:
 cd WorkBeat-Backend/apps/api
 pnpm upload-agent "/path/to/WorkBeat Setup.zip" macos 1.4.0     # Mac: the Setup kit (recommended)
 pnpm upload-agent /path/to/WorkBeat.pkg macos 1.4.0             # Mac: the package alone
-pnpm upload-agent /path/to/WorkBeat.msi windows 1.4.0
+pnpm upload-agent /path/to/WorkBeatSetup.exe windows 1.4.0
 ```
 
 **The Mac Setup kit serves both cases with one upload.** The kit carries `WorkBeat.pkg` inside
@@ -74,7 +76,7 @@ The command refuses:
 It prints the size and SHA-256 of what it uploaded. Then tell the admin the platform and version.
 
 **Alternative, no terminal:** Cloudflare dashboard → R2 → the screenshots bucket → create the folders of
-the key exactly → Upload `WorkBeat.pkg` / `WorkBeat.msi`. The dashboard limit is 300 MB per file, and it
+the key exactly → Upload `WorkBeat.pkg` / `WorkBeatSetup.exe`. The dashboard limit is 300 MB per file, and it
 does not stop you replacing a published file, so check the version first.
 
 ---

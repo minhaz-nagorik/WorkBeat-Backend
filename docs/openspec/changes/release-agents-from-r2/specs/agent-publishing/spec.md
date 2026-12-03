@@ -14,7 +14,7 @@ version, and how agents download them from R2.
 - **THEN** the response is `201` with one release, `min_supported` `1.4.0` and no `arch`
 
 #### Scenario: A Windows build was uploaded
-- **WHEN** `agents/windows/1.4.0/WorkBeat.msi` is in R2 and staff publish `windows` `1.4.0`
+- **WHEN** `agents/windows/1.4.0/WorkBeatSetup.exe` is in R2 and staff publish `windows` `1.4.0`
 - **THEN** the response is `201` with one release, offered to every Windows computer whatever its processor
 
 #### Scenario: Nothing was uploaded
@@ -27,7 +27,7 @@ version, and how agents download them from R2.
 
 ### Requirement: The API reads the package itself
 <!-- source: B40 · B41 · Plan-v3.5 §5.7 -->
-The release's `storage_path` SHALL be `{platform}/{version}/WorkBeat.pkg` (macOS) or `.msi` (Windows), its R2 key `agents/` + `storage_path`, and the API MUST compute `size_bytes` and `sha256` by reading the object from R2. A request body MUST NOT set them.
+The release's `storage_path` SHALL be `{platform}/{version}/WorkBeat.pkg` (macOS) or `WorkBeatSetup.exe` (Windows, B43), its R2 key `agents/` + `storage_path`, and the API MUST compute `size_bytes` and `sha256` by reading the object from R2. A request body MUST NOT set them.
 
 #### Scenario: The hash comes from the uploaded bytes
 - **WHEN** staff publish `macos` `1.4.0`
@@ -63,7 +63,7 @@ The release offered to a device, to `POST /v1/license/validate` and by `GET /v1/
 
 #### Scenario: A Windows ARM laptop
 - **WHEN** a Windows device with `arch` `arm64` fetches policy and the newest Windows release is `1.4.0`
-- **THEN** its `update_package_url` is the `1.4.0` `.msi`
+- **THEN** its `update_package_url` is the `1.4.0` `WorkBeatSetup.exe`
 
 ### Requirement: Releases are never withdrawn
 <!-- source: B41 · replaces distribute-agents/agent-releases "Staff withdraw a release and list releases" and every withdrawn-release scenario in distribute-agents, serve-agent-policy, enroll-devices and administer-platform -->
@@ -85,20 +85,28 @@ A publish MUST name a version above the platform's newest release, checked when 
 - **WHEN** staff request `macos` `1.5.0`, then `1.6.0` is approved before it
 - **THEN** approving `1.5.0` fails and nothing is published
 
-### Requirement: The Mac agent asks for its update link
-<!-- source: B42 -->
-`GET /v1/agents/update-package` SHALL return to an authenticated macOS device the newest macOS release's `version`, `sha256`, `url` and `expires_at`; `url` is an R2 GET of that package signed at the request for 300 seconds. It SHALL answer JSON, never a redirect, SHALL NOT carry the package and has no IP check.
+### Requirement: Each agent asks for its update link at its platform's route
+<!-- source: B42, B43 -->
+`GET /v1/agents/update-package/{os}` SHALL return to an authenticated device whose platform is `{os}` (`macos` or `windows`) the newest release of that platform's `version`, `sha256`, `url` and `expires_at`; `url` is an R2 GET of that package signed at the request for 300 seconds. It SHALL answer JSON, never a redirect, SHALL NOT carry the package and has no IP check. `GET /v1/agents/update-package` without `{os}` SHALL NOT exist.
 
 #### Scenario: A Mac asks for its link
-- **WHEN** macOS `1.4.0` is published and an enrolled Mac calls the route with its device key
+- **WHEN** macOS `1.4.0` is published and an enrolled Mac calls `/v1/agents/update-package/macos` with its device key
 - **THEN** the response is `200` with `version` `1.4.0`, its `sha256`, and a `url` whose `X-Amz-Expires` is `300`
 
-#### Scenario: A Windows device asks
-- **WHEN** an enrolled Windows device calls the route
-- **THEN** the response is `404 NOT_FOUND`, as when macOS has no release
+#### Scenario: A Windows PC asks for its link
+- **WHEN** Windows `1.4.0` is published and an enrolled Windows PC calls `/v1/agents/update-package/windows`
+- **THEN** the response is `200` with `version` `1.4.0` and a `url` of `agents/windows/1.4.0/WorkBeatSetup.exe`
 
-#### Scenario: An older Mac
-- **WHEN** a Mac agent from before this route reads its policy
+#### Scenario: The other platform's route
+- **WHEN** an enrolled Windows PC calls `/v1/agents/update-package/macos`, or a Mac calls `/windows`, or any device calls `/linux`
+- **THEN** the response is `404 NOT_FOUND`, as when the platform has no release
+
+#### Scenario: The old route
+- **WHEN** any agent calls `GET /v1/agents/update-package`
+- **THEN** the response is `404`
+
+#### Scenario: An older agent
+- **WHEN** an agent from before this route reads its policy
 - **THEN** the policy still carries `update_package_url`
 
 #### Scenario: A revoked key

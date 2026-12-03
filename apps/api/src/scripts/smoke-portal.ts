@@ -136,12 +136,12 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
     ok('staff company actions: suspend, restore, grace, name and retention, plan, seats, tier, status, reissue key and uninstall token');
   }
 
-  // B40: a developer uploads the MSI to R2 (with the API's own R2 keys, as the upload guide does); staff set the version.
+  // B40, B43: a developer uploads WorkBeat Setup to R2 (with the API's own R2 keys, as the upload guide does); staff set the version.
   const v = `0.0.${Date.now() % 100000}`;
   const env = process.env as Record<string, string>;
   const r2 = (method: string, key: string) => presign({ method, host: new URL(env.R2_ENDPOINT).host, path: `/${env.R2_SCREENSHOTS_BUCKET}/${key}`,
     region: 'auto', accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, date: new Date(), expires: 300 });
-  const key = `agents/windows/${v}/WorkBeat.msi`; // one MSI for every Windows computer (B41)
+  const key = `agents/windows/${v}/WorkBeatSetup.exe`; // one Setup for every Windows computer (B41, B43)
   const bytes = Buffer.from('smoke package ' + run);
   expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 422);
   assert.equal((await fetch(r2('PUT', key), { method: 'PUT', body: bytes })).status, 200);

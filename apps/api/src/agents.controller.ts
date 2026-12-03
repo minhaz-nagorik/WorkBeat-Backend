@@ -80,17 +80,19 @@ export class AgentsController {
     return res.status(200).type('application/json').send(body);
   }
 
-  // release-agents-from-r2 (B42): the Mac agent asks for its update link when it updates, instead of using the
-  // policy's day-long one. JSON, not a redirect: the agent's pinned API connection would follow a redirect to R2.
-  // The API only signs; the agent downloads from R2 without its device key. No IP check (agents are anywhere).
-  @Get('update-package')
-  async updatePackage(@Req() req: FastifyRequest, @Headers('x-device-key') key: string | undefined, @Res({ passthrough: true }) res: FastifyReply) {
+  // release-agents-from-r2 (B42, B43): each agent asks for its update link when it updates, instead of using the
+  // policy's day-long one, at its own platform's route. JSON, not a redirect: the agent's pinned API connection would
+  // follow a redirect to R2. The API only signs; the agent downloads from R2 without its device key. No IP check.
+  // A device asking at the other platform's route, or an unknown platform, gets 404 like a missing release.
+  @Get('update-package/:os')
+  async updatePackage(@Req() req: FastifyRequest, @Param('os') os: string, @Headers('x-device-key') key: string | undefined,
+    @Res({ passthrough: true }) res: FastifyReply) {
     const rel = await this.db.tx(async (c) => {
       const { dev, billing } = await authDevice(c, key, 'normal');
       tag(req, dev);
       if (billing) throw billing;
       const { rows: [d] } = await c.query('SELECT os FROM devices WHERE id = $1', [dev.device_id]);
-      return d?.os === 'macos' ? newestRelease(c, 'macos') : null; // Mac only for now
+      return (os === 'macos' || os === 'windows') && d?.os === os ? newestRelease(c, os) : null;
     });
     if (!rel) throw new ApiError(404, 'NOT_FOUND', 'No update package');
     const expires = Date.now() + LIMITS.updateLinkSeconds * 1000;

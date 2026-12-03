@@ -322,7 +322,7 @@ Request:
 | field | type | required | notes |
 |---|---|---|---|
 | platform | enum(macos\|windows) | yes | |
-| version | string | yes | `x.y.z`; the API looks for `agents/{platform}/{version}/WorkBeat.pkg` or `.msi`, one package per platform (B41) |
+| version | string | yes | `x.y.z`; the API looks for `agents/{platform}/{version}/WorkBeat.pkg` or `WorkBeatSetup.exe`, one package per platform (B41, B43) |
 | release_notes | string | no | nullable |
 
 Response `201`: `{ data: [release] }`, one `agent` release for the platform, with `min_supported` = `version` and `size_bytes`, `sha256` read from R2 by the API; `signature` null.

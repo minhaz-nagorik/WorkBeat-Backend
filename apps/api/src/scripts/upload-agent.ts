@@ -1,7 +1,8 @@
 // Uploads an agent build to R2 where staff publishing looks for it (B40, docs/operations/upload-agent-to-r2.md):
 //   pnpm upload-agent <WorkBeat Setup kit .zip | WorkBeat.pkg> macos <x.y.z>
-//   pnpm upload-agent <WorkBeat.msi> windows <x.y.z>
-// One package per platform serves every computer of it (B41). A Mac Setup kit carries the agent package (Mac
+//   pnpm upload-agent <WorkBeatSetup.exe> windows <x.y.z>
+// One package per platform serves every computer of it (B41). On Windows that is WorkBeat Setup, which carries the
+// x64 and ARM64 MSIs and installs the one for the PC's own architecture (B43). A Mac Setup kit carries the agent package (Mac
 // CHANGELOG 140): the package goes to agents/ for updates and the kit to setup/WorkBeat-Setup-mac.zip for new
 // installs, so one upload serves both. The package key is never replaced (agents refuse any other hash); the kit
 // key is, each release. On a Mac the build's own version must equal <x.y.z>, or the agent would install it again
@@ -16,7 +17,7 @@ import { join } from 'node:path';
 import { presign } from '../storage';
 
 const [file, platform, version, extra] = process.argv.slice(2);
-const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeat.msi> windows <x.y.z>';
+const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeatSetup.exe> windows <x.y.z>';
 export const MAC_KIT_KEY = 'setup/WorkBeat-Setup-mac.zip'; // SETUP_KITS in install.controller.ts
 export const MAC_TEAM_ID = '37Q2WF67T5'; // updatePackageTeamID in the Mac agent's shared/constants.json
 
@@ -99,9 +100,10 @@ async function main() {
   if (!file || !/^\d+\.\d+\.\d+$/.test(version ?? '') || !['macos', 'windows'].includes(platform) || extra) throw new Error(usage);
   const lower = file.toLowerCase();
   const kit = platform === 'macos' && lower.endsWith('.zip');
-  const ext = platform === 'macos' ? '.pkg' : '.msi';
-  if (!kit && !lower.endsWith(ext)) throw new Error(platform === 'macos' ? 'macos needs the Setup kit .zip or a .pkg' : 'windows needs a .msi file');
-  const key = `agents/${platform}/${version}/WorkBeat${ext}`; // packagePath in staff.controller.ts
+  const name = platform === 'macos' ? 'WorkBeat.pkg' : 'WorkBeatSetup.exe';
+  const ext = platform === 'macos' ? '.pkg' : '.exe';
+  if (!kit && !lower.endsWith(ext)) throw new Error(platform === 'macos' ? 'macos needs the Setup kit .zip or a .pkg' : 'windows needs WorkBeatSetup.exe');
+  const key = `agents/${platform}/${version}/${name}`; // packagePath in staff.controller.ts
   if (await exists(key)) throw new Error(`${key} already exists: build with a new version number`);
 
   const work = mkdtempSync(join(tmpdir(), 'workbeat-upload-'));

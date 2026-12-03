@@ -40,7 +40,8 @@ const licencePatch = z.object({
 const conflict = (field: string, msg: string) => new ApiError(409, 'CONFLICT', msg, { fields: [field] });
 const version = z.string().regex(/^\d+\.\d+\.\d+$/);
 // B40: where developers upload a build, under agents/ in R2.
-const packagePath = (platform: string, v: string) => `${platform}/${v}/WorkBeat.${platform === 'macos' ? 'pkg' : 'msi'}`; // one per platform (B41)
+// One per platform (B41). Windows ships WorkBeat Setup, which holds the x64 and ARM64 MSIs and installs the PC's own (B43).
+const packagePath = (platform: string, v: string) => `${platform}/${v}/${platform === 'macos' ? 'WorkBeat.pkg' : 'WorkBeatSetup.exe'}`;
 const RELEASE = 'id, product, platform, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by, released_at';
 // seatsFor: a company ID parameter, so one company's read counts only its own devices (0016).
 const COMPANY = (seatsFor = 'NULL') => `SELECT c.id, c.name, c.slug, l.plan, l.seat_limit, coalesce(s.seats_used, 0) AS seats_used, l.screenshot_tier, c.status,
