@@ -509,8 +509,10 @@ export class StaffController {
       const u = await staffUser(c, req);
       const b = parse(z.object({ email: z.string().trim().toLowerCase().email().max(254) }), raw);
       if ((await c.query('SELECT email_has_user($1) AS taken', [b.email])).rows[0].taken) throw new ApiError(409, 'CONFLICT', 'This email already has an account');
+      // A new invitation replaces an open one to the same email (invitations_one_open).
+      await c.query('UPDATE invitations SET revoked_at = now() WHERE company_id IS NULL AND email = $1 AND accepted_at IS NULL AND revoked_at IS NULL', [b.email]);
       const t = token('wbi_');
-      const { rows: [inv] } = await c.query( // invitations_one_open → 23505 → 409 CONFLICT
+      const { rows: [inv] } = await c.query( // a concurrent invite → invitations_one_open → 23505 → 409 CONFLICT
         `INSERT INTO invitations (company_id, email, role, token_hash, invited_by, expires_at)
          VALUES (NULL, $1, 'super_admin', $2, $3, now() + make_interval(days => $4)) RETURNING id, email, role, expires_at`,
         [b.email, sha256(t), u.id, INVITATION_DAYS],
