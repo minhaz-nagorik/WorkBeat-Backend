@@ -16,7 +16,7 @@ There is one agent per platform (B41): one `.pkg` for every Mac and one `.msi` f
 | Windows | `agents/windows/{version}/WorkBeat.msi` |
 
 `{version}` is `x.y.z` and **must be the version the build itself reports**. A build that reports a lower
-version than its key will be installed again and again.
+version than its key would be installed three times on every Mac and then given up (`install_gave_up`).
 
 **Never replace a file after its version is published.** The agents check the SHA-256 recorded at publish
 and refuse anything else. A fixed build needs a new version number.
@@ -65,7 +65,7 @@ The command refuses:
 
 - a version already in R2;
 - a package whose own version (set from `agentVersion` by `build-pkg.sh`) is not the version typed, since
-  such a build would be installed again and again (`already_installed`);
+  such a build would be installed three times on every Mac and then given up (`install_gave_up`);
 - a Mac package that is not signed with WorkBeat's Developer ID Installer certificate (team `37Q2WF67T5`)
   or not notarized: it runs the same `pkgutil` and `spctl` checks as the Mac agent, so a package every Mac
   would refuse is never uploaded and no version is spent on it;
