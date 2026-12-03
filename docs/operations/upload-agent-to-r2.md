@@ -66,6 +66,9 @@ The command refuses:
 - a version already in R2;
 - a package whose own version (set from `agentVersion` by `build-pkg.sh`) is not the version typed, since
   such a build would be installed again and again (`already_installed`);
+- a Mac package that is not signed with WorkBeat's Developer ID Installer certificate (team `37Q2WF67T5`)
+  or not notarized: it runs the same `pkgutil` and `spctl` checks as the Mac agent, so a package every Mac
+  would refuse is never uploaded and no version is spent on it;
 - a `.zip` that is not a Setup kit.
 
 It prints the size and SHA-256 of what it uploaded. Then tell the admin the platform and version.

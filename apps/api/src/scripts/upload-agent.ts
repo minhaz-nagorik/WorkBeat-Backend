@@ -5,7 +5,9 @@
 // CHANGELOG 140): the package goes to agents/ for updates and the kit to setup/WorkBeat-Setup-mac.zip for new
 // installs, so one upload serves both. The package key is never replaced (agents refuse any other hash); the kit
 // key is, each release. On a Mac the build's own version must equal <x.y.z>, or the agent would install it again
-// and again. Uses the API's R2 keys from .env; never prints a signed URL.
+// and again. The package must also pass the Mac agent's own check (Developer ID Installer of MAC_TEAM_ID, notarized;
+// Mac CHANGELOG 143), or every Mac would refuse it and the version would be spent. Uses the API's R2 keys from .env;
+// never prints a signed URL.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -16,6 +18,7 @@ import { presign } from '../storage';
 const [file, platform, version, extra] = process.argv.slice(2);
 const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeat.msi> windows <x.y.z>';
 export const MAC_KIT_KEY = 'setup/WorkBeat-Setup-mac.zip'; // SETUP_KITS in install.controller.ts
+export const MAC_TEAM_ID = '37Q2WF67T5'; // updatePackageTeamID in the Mac agent's shared/constants.json
 
 const e = process.env as Record<string, string>;
 const url = (method: string, key: string) => presign({ method, host: new URL(e.R2_ENDPOINT).host, path: `/${e.R2_SCREENSHOTS_BUCKET}/${key}`,
@@ -56,6 +59,42 @@ export function packageVersion(pkg: string, work: string): string {
   return v;
 }
 
+/** Mac `PackageSignature.signedBy`: distribution status, and the leaf is "Developer ID Installer: … (TEAM)". */
+export function signedBy(teamId: string, pkgutil: string): boolean {
+  const lines = pkgutil.split('\n').map((l) => l.trim());
+  const leaf = lines.find((l) => l.startsWith('1. '));
+  return lines.includes('Status: signed by a developer certificate issued by Apple for distribution') &&
+    !!leaf && leaf.startsWith('1. Developer ID Installer: ') && leaf.endsWith(`(${teamId})`);
+}
+
+/** Mac `PackageSignature.notarized`. */
+export function notarized(spctl: string): boolean {
+  return spctl.includes('source=Notarized Developer ID');
+}
+
+/** Exit status and stdout + stderr together, as the Mac agent reads them. */
+function run(tool: string, args: string[]): { ok: boolean; out: string } {
+  try {
+    return { ok: true, out: execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+  } catch (err: any) {
+    return { ok: false, out: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+  }
+}
+
+/** Refuses a package the Mac agent would refuse: the same pkgutil and spctl checks it runs before installing. */
+export function checkMacSignature(pkg: string): void {
+  const sig = run('/usr/sbin/pkgutil', ['--check-signature', pkg]);
+  if (!sig.ok || !signedBy(MAC_TEAM_ID, sig.out)) {
+    throw new Error(`the package is not signed with a Developer ID Installer certificate of team ${MAC_TEAM_ID}; ` +
+      `every Mac would refuse it. pkgutil says:\n${sig.out.trim()}`);
+  }
+  const gk = run('/usr/sbin/spctl', ['--assess', '--type', 'install', '-vv', pkg]);
+  if (!gk.ok || !notarized(gk.out)) {
+    throw new Error('the package is not notarized; every Mac would refuse it. ' +
+      `Notarize and staple it (xcrun notarytool submit … --wait; xcrun stapler staple WorkBeat.pkg). spctl says:\n${gk.out.trim()}`);
+  }
+}
+
 async function main() {
   if (!file || !/^\d+\.\d+\.\d+$/.test(version ?? '') || !['macos', 'windows'].includes(platform) || extra) throw new Error(usage);
   const lower = file.toLowerCase();
@@ -73,9 +112,10 @@ async function main() {
       pkg = kitPackage(join(work, 'kit')).pkg;
     }
     if (platform === 'macos') {
-      if (process.platform !== 'darwin') throw new Error('run this on a Mac: it reads the version inside the package');
+      if (process.platform !== 'darwin') throw new Error('run this on a Mac: it reads the version and signature of the package');
       const inside = packageVersion(pkg, work);
       if (inside !== version) throw new Error(`the package installs ${inside}, not ${version}: rebuild with agentVersion ${version}`);
+      checkMacSignature(pkg);
     }
     await put(pkg, key, 'application/octet-stream');
     if (kit) await put(file, MAC_KIT_KEY, 'application/zip');

@@ -9,6 +9,7 @@
 - [x] 1.3 `scripts/agents-to-r2.ts`: copy `STORAGE_DIR/agents` to R2, skip same-size objects
 - [x] 1.4 `scripts/upload-agent.ts` (`pnpm upload-agent`): developers upload a build to its key, never over an existing one
 - [x] 1.5 `upload-agent` takes the Mac Setup kit: the package inside goes to `agents/`, the kit to `setup/WorkBeat-Setup-mac.zip`; the package's own version must equal the one typed
+- [x] 1.6 `upload-agent` refuses a Mac package the agent would refuse: `pkgutil --check-signature` must show a Developer ID Installer leaf of team `37Q2WF67T5` and `spctl --assess --type install` must say `source=Notarized Developer ID` (Mac CHANGELOG 143); unit test `upload-agent.test.ts`
 
 ## 2. Publishing
 
