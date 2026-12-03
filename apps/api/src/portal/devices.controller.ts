@@ -33,16 +33,16 @@ async function withStatus(c: Tx, rows: any[], detail = false) {
   const { rows: [co] } = await c.query('SELECT min_agent_version FROM companies WHERE id = app_company_id()');
   const mins = new Map<string, string | null>();
   for (const d of rows) {
-    const k = `${d.os}/${d.arch}`;
+    const k = d.os;
     if (!mins.has(k)) {
-      const rel = await newestRelease(c, d.os, d.arch);
+      const rel = await newestRelease(c, d.os);
       let m: string | null = co.min_agent_version;
       if (rel && (!m || cmpVersion(rel.min_supported, m) > 0)) m = rel.min_supported;
       mins.set(k, m);
     }
   }
   return rows.map((d) => {
-    const min = mins.get(`${d.os}/${d.arch}`);
+    const min = mins.get(d.os);
     const perms = d.permissions && typeof d.permissions === 'object' ? Object.values(d.permissions) : [];
     const browsers = d.browser_access && typeof d.browser_access === 'object' ? Object.values(d.browser_access) : [];
     const badges = [

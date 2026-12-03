@@ -3,7 +3,7 @@ import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Post, Req, Res
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { activityBody, HEALTH_FIELDS, heartbeatBody, LIMITS, screenshotBody, tamperBody, uuid } from './contract';
 import { ApiError, Db, parse, sha256 } from './core';
-import { authDevice, pauseInForce, policyVersion } from './device';
+import { authDevice, newestRelease, pauseInForce, policyVersion } from './device';
 import { buildPolicy } from './policy';
 import { PolicyEvents } from './policy-events';
 import { baseUrl, tag } from './http';
@@ -78,6 +78,29 @@ export class AgentsController {
     res.header('ETag', etag);
     if (req.headers['if-none-match'] === etag) return res.status(304).send();
     return res.status(200).type('application/json').send(body);
+  }
+
+  // release-agents-from-r2 (B42, B43): each agent asks for its update link when it updates, instead of using the
+  // policy's day-long one, at its own platform's route. JSON, not a redirect: the agent's pinned API connection would
+  // follow a redirect to R2. The API only signs; the agent downloads from R2 without its device key. No IP check.
+  // A device asking at the other platform's route, or an unknown platform, gets 404 like a missing release.
+  @Get('update-package/:os')
+  async updatePackage(@Req() req: FastifyRequest, @Param('os') os: string, @Headers('x-device-key') key: string | undefined,
+    @Res({ passthrough: true }) res: FastifyReply) {
+    const rel = await this.db.tx(async (c) => {
+      const { dev, billing } = await authDevice(c, key, 'normal');
+      tag(req, dev);
+      if (billing) throw billing;
+      const { rows: [d] } = await c.query('SELECT os FROM devices WHERE id = $1', [dev.device_id]);
+      return (os === 'macos' || os === 'windows') && d?.os === os ? newestRelease(c, os) : null;
+    });
+    if (!rel) throw new ApiError(404, 'NOT_FOUND', 'No update package');
+    const expires = Date.now() + LIMITS.updateLinkSeconds * 1000;
+    res.header('Cache-Control', 'no-store');
+    return { data: {
+      version: rel.version, sha256: rel.sha256,
+      url: this.storage.signPackage(rel.storage_path, LIMITS.updateLinkSeconds), expires_at: new Date(expires).toISOString(),
+    } };
   }
 
   // agent-policy-events (B32): authenticated and first policy in one short snapshot, then the

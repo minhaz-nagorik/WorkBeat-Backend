@@ -2,7 +2,6 @@
 // licences, users, invitations, agent releases and company_seat_counts(); never employee, device or
 // activity data (D41).
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { hashPassword, idOrNone, INVITATION_DAYS, staffUser } from '../auth';
@@ -17,7 +16,6 @@ import { customDomain } from './company.controller';
 import { isBareHost } from './policy.controller';
 
 const TIER_ADDON: Record<string, number> = { off: 0, light: 0.5, standard: 1, intensive: 2 };
-const UPLOAD_URL_SECONDS = 60 * 60;
 const TEMP_PASSWORD_HOURS = 72;
 const email = z.string().trim().toLowerCase().email().max(254);
 // Same rule as companies.slug's CHECK (no leading, trailing or double hyphen, ≤ 32), at least 3 characters.
@@ -41,8 +39,10 @@ const licencePatch = z.object({
 }).refine((b) => Object.keys(b).length > 0, { message: 'nothing to change' });
 const conflict = (field: string, msg: string) => new ApiError(409, 'CONFLICT', msg, { fields: [field] });
 const version = z.string().regex(/^\d+\.\d+\.\d+$/);
-const release = { product: z.enum(['agent', 'downloader']), platform: z.enum(['macos', 'windows']), arch: z.enum(['universal', 'x64', 'arm64']), version };
-const RELEASE = 'id, product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by, released_at, withdrawn_at';
+// B40: where developers upload a build, under agents/ in R2.
+// One per platform (B41). Windows ships WorkBeat Setup, which holds the x64 and ARM64 MSIs and installs the PC's own (B43).
+const packagePath = (platform: string, v: string) => `${platform}/${v}/${platform === 'macos' ? 'WorkBeat.pkg' : 'WorkBeatSetup.exe'}`;
+const RELEASE = 'id, product, platform, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by, released_at';
 // seatsFor: a company ID parameter, so one company's read counts only its own devices (0016).
 const COMPANY = (seatsFor = 'NULL') => `SELECT c.id, c.name, c.slug, l.plan, l.seat_limit, coalesce(s.seats_used, 0) AS seats_used, l.screenshot_tier, c.status,
     c.suspended_reason, c.custom_domain, c.custom_domain_status, l.trial_ends_at, c.created_at, l.key_last4,
@@ -51,7 +51,6 @@ const COMPANY = (seatsFor = 'NULL') => `SELECT c.id, c.name, c.slug, l.plan, l.s
 
 // An estimate for the staff list; invoices stay in Stripe.
 const withMrr = (r: any) => ({ ...r, mrr_estimate: r.status === 'active' ? Math.round(r.seats_used * (1 + TIER_ADDON[r.screenshot_tier]) * 100) / 100 : 0 });
-const archOk = (platform: string, arch: string) => (platform === 'macos' ? arch === 'universal' : arch !== 'universal');
 const notFound = (what: string) => new ApiError(404, 'NOT_FOUND', `${what} not found`);
 
 async function company(c: Tx, id: string) {
@@ -398,56 +397,39 @@ export class StaffController {
     });
   }
 
-  @Post('agent-releases/upload-url')
-  @HttpCode(200)
-  async uploadUrl(@Req() req: FastifyRequest, @Body() raw: unknown) {
-    await this.db.tx((c) => staffUser(c, req));
-    const b = parse(z.object(release), raw);
-    if (!archOk(b.platform, b.arch)) throw new ApiError(422, 'VALIDATION_FAILED', 'Arch does not fit the platform', { fields: ['arch'] });
-    const ext = b.platform === 'macos' ? 'pkg' : b.product === 'agent' ? 'msi' : 'exe';
-    const path = `${b.product}/${b.platform}/${b.arch}/${b.version}/${randomBytes(8).toString('hex')}.${ext}`;
-    const exp = Math.floor(Date.now() / 1000) + UPLOAD_URL_SECONDS;
-    return { data: { upload_url: this.storage.sign(baseUrl(req), 'PUT', 'agents', path, exp), storage_path: path, expires_at: new Date(exp * 1000) } };
-  }
-
+  // B40, B41: developers upload a build to R2 at agents/{platform}/{version}/WorkBeat.{pkg|msi}, one per platform;
+  // staff set only the version. It becomes the release and the minimum, so every older agent updates. Releases
+  // are never withdrawn: only the newest is supported, and a bad build is replaced by a newer one.
   @Post('agent-releases')
   async publish(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx((c) => staffUser(c, req, { authOnly: true }));
-    const b = parse(z.object({
-      ...release, min_supported: version, storage_path: z.string().min(1).max(512), sha256: z.string().regex(/^[0-9a-f]{64}$/i),
-      signature: z.string().min(1).max(10_000).nullable().optional(), size_bytes: z.number().int().positive(),
-      release_notes: z.string().max(10_000).nullable().optional(),
-    }), raw);
-    const bad = (field: string, msg: string) => new ApiError(422, 'VALIDATION_FAILED', msg, { fields: [field] });
-    if (!archOk(b.platform, b.arch)) throw bad('arch', 'Arch does not fit the platform');
-    if (cmpVersion(b.min_supported, b.version) > 0) throw bad('min_supported', 'min_supported is above version');
-    if (b.platform === 'macos' && !b.signature) throw bad('signature', 'A macOS release needs a signature');
-    const size = await this.storage.size('agents', b.storage_path).catch(() => null);
-    if (size !== b.size_bytes) throw bad('storage_path', size === null ? 'No uploaded object at storage_path' : 'size_bytes does not match the uploaded object');
+    // Sign-in, then the body, then a published version, all before reading the package (which can take a
+    // minute); the INSERT's UNIQUE still decides a race.
+    const b = await this.db.tx(async (c) => {
+      await staffUser(c, req, { authOnly: true });
+      const b = parse(z.object({
+        platform: z.enum(['macos', 'windows']), version, release_notes: z.string().max(10_000).nullable().optional(),
+      }), raw);
+      // Only the newest is supported (B41): a version at or below it would never be offered. Runs again on approval.
+      const { rows } = await c.query("SELECT version FROM agent_releases WHERE product = 'agent' AND platform = $1", [b.platform]);
+      const current = rows.map((r) => r.version as string).sort((x, y) => cmpVersion(y, x))[0];
+      if (current && cmpVersion(b.version, current) <= 0) {
+        throw conflict('version', `${b.platform} ${current} is the current release: publish a higher version`);
+      }
+      return b;
+    });
+    const path = packagePath(b.platform, b.version);
+    const d = await this.storage.digest('agents', path);
+    if (!d) throw new ApiError(422, 'VALIDATION_FAILED', `No package uploaded at agents/${path}`, { fields: ['version'] });
     return this.db.tx(async (c) => {
       const u = await staffUser(c, req);
-      const { rows: [r] } = await c.query( // UNIQUE (product, platform, arch, version) → 409
-        `INSERT INTO agent_releases (product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, release_notes, published_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${RELEASE}`,
-        [b.product, b.platform, b.arch, b.version, b.min_supported, b.storage_path, b.sha256.toLowerCase(), b.signature ?? null, b.size_bytes, b.release_notes ?? null, u.id],
+      const { rows: [r] } = await c.query( // UNIQUE (product, platform, version) → 409
+        `INSERT INTO agent_releases (product, platform, version, min_supported, storage_path, sha256, size_bytes, release_notes, published_by)
+         VALUES ('agent', $1, $2, $2, $3, $4, $5, $6, $7) RETURNING ${RELEASE}`,
+        [b.platform, b.version, path, d.sha256, d.size, b.release_notes ?? null, u.id],
       );
-      if (r.product === 'agent') await bumpAllPolicies(c);
+      await bumpAllPolicies(c);
       res.status(201);
-      return { data: r };
-    });
-  }
-
-  @Post('agent-releases/:id/withdraw')
-  @HttpCode(200)
-  async withdraw(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.db.tx(async (c) => {
-      await staffUser(c, req);
-      const { rows: [r] } = await c.query(`SELECT ${RELEASE} FROM agent_releases WHERE id = $1 FOR UPDATE`, [idOrNone(id)]);
-      if (!r) throw notFound('Release');
-      if (r.withdrawn_at) return { data: r };
-      const { rows: [w] } = await c.query(`UPDATE agent_releases SET withdrawn_at = now() WHERE id = $1 RETURNING ${RELEASE}`, [r.id]);
-      if (w.product === 'agent') await bumpAllPolicies(c);
-      return { data: w };
+      return { data: [r] };
     });
   }
 

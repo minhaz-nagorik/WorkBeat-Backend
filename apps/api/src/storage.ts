@@ -1,9 +1,6 @@
-// Private object storage with signed URLs. Screenshots live only in Cloudflare R2 (B26); agent
-// packages stay on local disk. Callers only use sign/size/remove/put/read.
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+// Private object storage with signed URLs, all in Cloudflare R2: screenshots (B26) and, under agents/,
+// agent packages (B40). Callers only use sign/size/remove.
+import { createHash, createHmac } from 'node:crypto';
 
 export type Bucket = 'screenshots' | 'agents';
 const SAFE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
@@ -11,6 +8,7 @@ const SAFE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 export const thumbPath = (path: string) => path.replace(/\.jpg$/, '.thumb.jpg');
 const SAFE_NAME = /^[A-Za-z0-9._-]{1,200}$/; // download file names: safe inside a quoted header value
 const R2_TIMEOUT_MS = 5_000; // a hung R2 call fails the request instead of waiting forever
+const R2_DIGEST_TIMEOUT_MS = 5 * 60_000; // reading a whole package (up to a few hundred MB) at publish
 
 export type R2 = { endpoint: string; accessKeyId: string; secretAccessKey: string; bucket: string };
 
@@ -39,75 +37,58 @@ export function presign(o: {
 }
 
 export class Storage {
-  private key: Buffer;
-  constructor(private root: string, secretB64: string, private r2: R2) {
-    this.key = createHmac('sha256', Buffer.from(secretB64, 'base64')).update('storage-url-signing').digest();
-  }
+  constructor(private r2: R2) {}
 
-  private file(bucket: Bucket, path: string) {
-    if (!SAFE_PATH.test(path) || path.split('/').some((p) => p === '..' || p === '.')) throw new Error('bad storage path');
-    return join(this.root, bucket, path);
-  }
-
-  private mac(method: string, bucket: Bucket, path: string, exp: number) {
-    return createHmac('sha256', this.key).update(`${method}\n${bucket}\n${path}\n${exp}`).digest('base64url');
-  }
-
-  // exp: Unix seconds. Same inputs → same URL, which keeps the policy ETag stable within a day.
-  // download (screenshots only): a GET R2 answers as an attachment with that file name.
-  sign(base: string, method: 'GET' | 'PUT', bucket: Bucket, path: string, exp: number, download?: string) {
+  // exp: Unix seconds. download (screenshots only): a GET R2 answers as an attachment with that file name.
+  // Agent packages sit under agents/ (B40); a GET of one is signed at the start of the UTC day, so the policy's
+  // update URL is the same all day on every instance and its ETag moves only daily (B16).
+  sign(_base: string, method: 'GET' | 'PUT', bucket: Bucket, path: string, exp: number, download?: string) {
     if (download !== undefined && (method !== 'GET' || bucket !== 'screenshots' || !SAFE_NAME.test(download))) throw new Error('bad download name');
-    if (bucket === 'screenshots') {
-      const now = Math.floor(Date.now() / 1000);
-      // PUT signs Content-Type, so R2 refuses anything but a JPEG, as the local endpoint does.
-      return this.r2Url(method, path, Math.max(1, exp - now), method === 'PUT' ? { 'content-type': 'image/jpeg' } : undefined,
-        download ? { 'response-content-disposition': `attachment; filename="${download}"`, 'response-content-type': 'image/jpeg' } : undefined);
+    const now = Math.floor(Date.now() / 1000);
+    if (bucket === 'agents') {
+      if (method !== 'GET') throw new Error('developers upload agent packages to R2 directly'); // B40
+      const day = now - (now % 86400);
+      return this.r2Url('GET', bucket, path, Math.max(1, exp - day), undefined, undefined, new Date(day * 1000));
     }
-    return `${base}/v1/storage/${bucket}/${path}?exp=${exp}&sig=${this.mac(method, bucket, path, exp)}`;
+    // PUT signs Content-Type, so R2 refuses anything but a JPEG.
+    return this.r2Url(method, bucket, path, Math.max(1, exp - now), method === 'PUT' ? { 'content-type': 'image/jpeg' } : undefined,
+      download ? { 'response-content-disposition': `attachment; filename="${download}"`, 'response-content-type': 'image/jpeg' } : undefined);
   }
 
-  verify(method: string, bucket: Bucket, path: string, exp: string, sig: string) {
-    const e = Number(exp);
-    if (!Number.isInteger(e) || e < Date.now() / 1000 || !SAFE_PATH.test(path)) return false;
-    const want = Buffer.from(this.mac(method, bucket, path, e));
-    const got = Buffer.from(String(sig));
-    return want.length === got.length && timingSafeEqual(want, got);
+  // The Mac agent's update link (B42): signed now and short-lived, handed out only when the agent asks for it.
+  signPackage(path: string, seconds: number) {
+    return this.r2Url('GET', 'agents', path, seconds);
   }
 
-  private r2Url(method: string, path: string, expires: number, headers?: Record<string, string>, query?: Record<string, string>) {
-    this.file('screenshots', path); // path validation only
+  private r2Url(method: string, bucket: Bucket, path: string, expires: number, headers?: Record<string, string>,
+    query?: Record<string, string>, date = new Date()) {
+    if (!SAFE_PATH.test(path) || path.split('/').some((p) => p === '..' || p === '.')) throw new Error('bad storage path');
     const r2 = this.r2;
-    return presign({ method, host: new URL(r2.endpoint).host, path: `/${r2.bucket}/${path}`, region: 'auto',
-      accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, date: new Date(), expires, headers, query });
-  }
-
-  async put(bucket: 'agents', path: string, body: Buffer) {
-    const f = this.file(bucket, path);
-    await mkdir(dirname(f), { recursive: true });
-    await writeFile(f + '.part', body);
-    await rename(f + '.part', f); // a confirm never sees half a file
+    const key = bucket === 'agents' ? `agents/${path}` : path;
+    return presign({ method, host: new URL(r2.endpoint).host, path: `/${r2.bucket}/${key}`, region: 'auto',
+      accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, date, expires, headers, query });
   }
 
   async size(bucket: Bucket, path: string): Promise<number | null> {
-    if (bucket === 'screenshots') {
-      const r = await fetch(this.r2Url('HEAD', path, 60), { method: 'HEAD', signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error(`R2 HEAD ${r.status}`);
-      return Number(r.headers.get('content-length'));
-    }
-    return stat(this.file(bucket, path)).then((s) => s.size, () => null);
+    const r = await fetch(this.r2Url('HEAD', bucket, path, 60), { method: 'HEAD', signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`R2 HEAD ${r.status}`);
+    return Number(r.headers.get('content-length'));
+  }
+
+  // Size and SHA-256 of a package a developer uploaded (B40), read by streaming it once; null when absent.
+  async digest(bucket: 'agents', path: string): Promise<{ size: number; sha256: string } | null> {
+    const r = await fetch(this.r2Url('GET', bucket, path, 600), { signal: AbortSignal.timeout(R2_DIGEST_TIMEOUT_MS) });
+    if (r.status === 404) return null;
+    if (!r.ok || !r.body) throw new Error(`R2 GET ${r.status}`);
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) { hash.update(chunk); size += chunk.length; }
+    return { size, sha256: hash.digest('hex') };
   }
 
   async remove(bucket: Bucket, path: string) {
-    if (bucket === 'screenshots') {
-      const r = await fetch(this.r2Url('DELETE', path, 60), { method: 'DELETE', signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
-      if (!r.ok && r.status !== 404) throw new Error(`R2 DELETE ${r.status}`);
-      return;
-    }
-    return rm(this.file(bucket, path), { force: true });
-  }
-
-  read(bucket: 'agents', path: string) {
-    return createReadStream(this.file(bucket, path));
+    const r = await fetch(this.r2Url('DELETE', bucket, path, 60), { method: 'DELETE', signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
+    if (!r.ok && r.status !== 404) throw new Error(`R2 DELETE ${r.status}`);
   }
 }

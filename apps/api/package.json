@@ -6,6 +6,8 @@
     "start": "node --env-file-if-exists=.env dist/main.js",
     "dev": "tsc -p . && node --env-file-if-exists=.env dist/main.js",
     "db:migrate": "tsc -p . && node --env-file-if-exists=.env dist/scripts/migrate.js",
+    "agents-to-r2": "tsc -p . && node --env-file-if-exists=.env dist/scripts/agents-to-r2.js",
+    "upload-agent": "tsc -p . && node --env-file-if-exists=.env dist/scripts/upload-agent.js",
     "seed": "tsc -p . && node --env-file-if-exists=.env dist/scripts/seed.js",
     "smoke": "tsc -p . && node --env-file-if-exists=.env dist/scripts/smoke.js",
     "smoke:portal": "tsc -p . && node --env-file-if-exists=.env dist/scripts/smoke-portal.js",

@@ -302,7 +302,6 @@ Response `200`: array<object> (fields derived from `agent_releases` unless noted
 | id | uuid | (derived) |
 | product | enum(agent\|downloader) | (derived) |
 | platform | enum(macos\|windows) | (derived) |
-| arch | enum(universal\|x64\|arm64) | (derived) |
 | version | string | `x.y.z` (derived) |
 | min_supported | string | `x.y.z` (derived) |
 | storage_path | string | (derived) |
@@ -312,46 +311,32 @@ Response `200`: array<object> (fields derived from `agent_releases` unless noted
 | release_notes | string \| null | (derived) |
 | published_by | uuid | (derived) |
 | released_at | ISO-8601 datetime | (derived) |
-| withdrawn_at | ISO-8601 datetime \| null | named by the spec |
 
 Errors: none route-specific.
 
 ### `POST /v1/staff/agent-releases`
 Roles: super_admin · Spec: [`agent-releases`][agent-releases]
-Publish an agent or Downloader package.
+Publish an agent version a developer uploaded to R2 (B40, [upload-agent-to-r2.md](../../operations/upload-agent-to-r2.md)). Spec: [`agent-publishing`](../../openspec/changes/release-agents-from-r2/specs/agent-publishing/spec.md).
 Request:
 
 | field | type | required | notes |
 |---|---|---|---|
-| product | enum(agent\|downloader) | yes | |
 | platform | enum(macos\|windows) | yes | |
-| arch | enum(universal\|x64\|arm64) | yes | `macos` → `universal`; `windows` → `x64` or `arm64` |
-| version | string | yes | `x.y.z` |
-| min_supported | string | yes | `x.y.z`, not above `version` |
-| storage_path | string | yes | object in the private `agents` bucket |
-| sha256 | string | yes | |
-| signature | string \| null | macOS: yes | Windows MSIs are unsigned (W35): `null` or omitted; `''` → `422` |
-| size_bytes | int | yes | must match the stored object |
-| release_notes | string | no | (derived) nullable |
+| version | string | yes | `x.y.z`; the API looks for `agents/{platform}/{version}/WorkBeat.pkg` or `WorkBeatSetup.exe`, one package per platform (B41, B43) |
+| release_notes | string | no | nullable |
 
-Response `201`: the release; fields (derived) as in the list.
+Response `201`: `{ data: [release] }`, one `agent` release for the platform, with `min_supported` = `version` and `size_bytes`, `sha256` read from R2 by the API; `signature` null.
 Errors:
 
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | company roles |
-| 409 | `CONFLICT` | `(product, platform, arch, version)` exists |
-| 422 | `VALIDATION_FAILED` | object missing or `size_bytes` differs; arch wrong for platform; `min_supported` above `version` |
+| 409 | `CONFLICT` | `version` is not above the platform's newest release (B41); also when approved, if a higher one was published meanwhile |
+| 422 | `VALIDATION_FAILED` | no package uploaded at the version's key |
 
-Notes: sets `published_by` = caller. An `agent` release raises every company's `policy_version`, so devices fetch the new `min_agent_version` and update package. Global minimum per platform = greatest `min_supported` among live `agent` releases with that platform's highest `version`.
+Notes: sets `published_by` = caller. An `agent` release raises every company's `policy_version`, so devices fetch the new `min_agent_version` and update package. Global minimum per platform = the `min_supported` of its newest `agent` release, which is that version (B41: only the newest is supported).
 
-### `POST /v1/staff/agent-releases/:id/withdraw`
-Roles: super_admin · Spec: [`agent-releases`][agent-releases]
-Pull a broken release.
-Request: none.
-Response `200`: the release.
-Errors: `404 NOT_FOUND` (derived).
-Notes: sets `withdrawn_at`; withdrawing again returns it unchanged. A withdrawn release is never offered for download or update; the newest live one is. Withdrawing an `agent` release raises every company's `policy_version`.
+Releases are never withdrawn (B41): `POST /v1/staff/agent-releases/:id/withdraw` answers `404`. A bad build is replaced by publishing a newer version.
 
 ---
 
@@ -362,7 +347,7 @@ Nothing is left open; the staff API is built (17 Nov 2026). Settled (16 Nov 2026
 - **Staff team:** `GET /v1/staff/team` → `{ users: [{ id, name, email, created_at }], invitations: [{ id, email, created_at, expires_at }] }`.
 - **Staff invitation accept:** `201 { user }`, no session; the person then signs in with their password.
 - **Resend:** `POST /v1/staff/invitations/:id/resend` → `200 { id, email, role, expires_at }`, same codes as the company team's resend.
-- **Upload URL:** `POST /v1/staff/agent-releases/upload-url { product, platform, arch, version }` → `200 { upload_url, storage_path, expires_at }`. Upload with `PUT upload_url`, `Content-Type: application/octet-stream`, body = the file (≤ 300 MB, URL valid 1 hour), then publish with that `storage_path`.
+- **Publish (B40):** developers upload the build to R2 ([upload-agent-to-r2.md](../../operations/upload-agent-to-r2.md)); `POST /v1/staff/agent-releases { platform, version, release_notes? }` → `201 { data: [release, …] }`, one per architecture found, `min_supported` = `version`; `422` on `version` when no file is uploaded, `409` when published. The upload-URL route is removed.
 - **404:** every staff route answers `404 NOT_FOUND` for an ID of no row of its kind ([`staff-companies`][staff-companies]).
 
 [user-authentication]: ../../openspec/changes/authenticate-users/specs/user-authentication/spec.md

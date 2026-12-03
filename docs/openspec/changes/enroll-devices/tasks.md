@@ -2,6 +2,7 @@
 > Capabilities: `license-validation · device-enrollment · device-authentication · device-lifecycle`
 > The requirements are in [`specs/`](specs/). Run `cd docs && openspec show enroll-devices`.
 > Contract: [agent-contract.md](../../../core/api/agent-contract.md) · Schema: [data-model.md](../../../core/architecture/data-model.md) · Amendments: [design.md](design.md).
+> **B41 (2 Dec 2026) amends this change:** there is one agent per platform and one version at a time. Releases have no `arch` and are never withdrawn; anything here about architectures or withdrawing is superseded by [`release-agents-from-r2`](../release-agents-from-r2/specs/agent-publishing/spec.md).
 
 ## 1. license-validation
 

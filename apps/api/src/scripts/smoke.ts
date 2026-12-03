@@ -70,6 +70,21 @@ async function main() {
   r = await call('GET', '/v1/agents/policy', { ...dk(), 'if-none-match': etag });
   assert.equal(r.status, 304); step('policy → 200 then 304');
 
+  // B42, B43: the Mac asks for its update link at its own platform's route; JSON with a 300-second R2 link, never a
+  // redirect. The old route is gone, and the Windows route refuses a Mac.
+  r = await call('GET', '/v1/agents/update-package', dk());
+  assert.equal(r.status, 404);
+  r = await call('GET', '/v1/agents/update-package/windows', dk());
+  assert.equal(r.json.code, 'NOT_FOUND');
+  r = await call('GET', '/v1/agents/update-package/macos', {});
+  assert.equal(r.json.code, 'DEVICE_REVOKED');
+  r = await call('GET', '/v1/agents/update-package/macos', dk());
+  if (p.update_package_sha256) {
+    assert.equal(r.status, 200); assert.equal(r.json.data.sha256, p.update_package_sha256);
+    assert.equal(new URL(r.json.data.url).searchParams.get('X-Amz-Expires'), '300'); assert.ok(r.json.data.version && r.json.data.expires_at);
+  } else assert.equal(r.json.code, 'NOT_FOUND');
+  step(`update-package → ${r.status}`);
+
   r = await call('POST', '/v1/agents/heartbeat', dk(), {
     agent_version: '1.0.0', policy_version: p.policy_version, helper_status: { '501': 'running' },
     permissions: { accessibility: 'granted', screen_recording: 'pending' }, store_bytes: 1024, uptime_seconds: 60,

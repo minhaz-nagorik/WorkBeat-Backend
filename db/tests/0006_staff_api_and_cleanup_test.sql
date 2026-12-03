@@ -11,20 +11,15 @@ INSERT INTO companies (id, name, slug, uninstall_token_hash, uninstall_token_cip
 INSERT INTO users (id, email, name, role, company_id, password_hash) VALUES
   ('bbbbbbbb-0000-0000-0000-0000000000a1', 'ops@workbeat.test', 'Ops', 'super_admin', NULL, 'h');
 
-INSERT INTO agent_releases (product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, published_by)
-  VALUES ('agent', 'windows', 'x64', '1.0.0', '1.0.0', 'a/1.msi', 'x', NULL, 1, 'bbbbbbbb-0000-0000-0000-0000000000a1');
+INSERT INTO agent_releases (product, platform, version, min_supported, storage_path, sha256, signature, size_bytes, published_by)
+  VALUES ('agent', 'windows', '1.0.0', '1.0.0', 'a/1.msi', 'x', NULL, 1, 'bbbbbbbb-0000-0000-0000-0000000000a1');
 SELECT pg_temp.ok(true, 'an unsigned Windows release is accepted');
 
 DO $$ BEGIN
+  -- 'a macOS release needs a signature' was removed by 0026 (B40): agents check the package's Apple signature.
   BEGIN
-    INSERT INTO agent_releases (product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, published_by)
-      VALUES ('agent', 'macos', 'universal', '1.0.0', '1.0.0', 'a/1.pkg', 'x', NULL, 1, 'bbbbbbbb-0000-0000-0000-0000000000a1');
-    RAISE EXCEPTION 'FAIL: an unsigned macOS release was accepted';
-  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'ok  a macOS release needs a signature';
-  END;
-  BEGIN
-    INSERT INTO agent_releases (product, platform, arch, version, min_supported, storage_path, sha256, signature, size_bytes, published_by)
-      VALUES ('agent', 'windows', 'arm64', '1.0.0', '1.0.0', 'a/2.msi', 'x', '', 1, 'bbbbbbbb-0000-0000-0000-0000000000a1');
+    INSERT INTO agent_releases (product, platform, version, min_supported, storage_path, sha256, signature, size_bytes, published_by)
+      VALUES ('agent', 'windows', '1.0.1', '1.0.0', 'a/2.msi', 'x', '', 1, 'bbbbbbbb-0000-0000-0000-0000000000a1');
     RAISE EXCEPTION 'FAIL: an empty signature was accepted';
   EXCEPTION WHEN check_violation THEN RAISE NOTICE 'ok  an empty signature is refused';
   END;

@@ -302,17 +302,16 @@ Append-only legal evidence (D25). `id`, `company_id`, `device_id`, `employee_id`
 | id | uuid PK | |
 | product | text NOT NULL | `agent` \| `downloader` |
 | platform | text NOT NULL | `macos` \| `windows` |
-| arch | text NOT NULL | `x64` \| `arm64` \| `universal` |
 | version | text NOT NULL | |
 | min_supported | text NOT NULL | the newest release's value is the global minimum |
-| storage_path, sha256, signature | text NOT NULL | |
+| storage_path, sha256 | text NOT NULL | |
+| signature | text NULL | never `''` |
 | size_bytes | bigint NOT NULL | |
 | release_notes | text NULL | |
 | published_by | uuid FK users NOT NULL | |
 | released_at | timestamptz NOT NULL | |
-| withdrawn_at | timestamptz NULL | |
 
-Unique `(product, platform, arch, version)`.
+Unique `(product, platform, version)`. One package per platform, never withdrawn (B41, migration 0027).
 
 ## 6. Ingested data
 

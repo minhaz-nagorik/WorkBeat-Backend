@@ -73,7 +73,7 @@ export class InstallController {
         [lic.company_id, lic.license_id, sha256(t), body.employee_id, LIMITS.enrollmentTokenHours],
       );
       let pkg = null;
-      if (body.os && body.arch) pkg = await newestRelease(c, body.os, body.arch);
+      if (body.os) pkg = await newestRelease(c, body.os); // arch is still accepted, never used (B41)
       const exp = Math.floor(Date.now() / 1000) + LIMITS.packageUrlSeconds;
       return {
         data: {

@@ -418,13 +418,12 @@ Notes: decrypts `companies.uninstall_token_ciphertext`; its hash is `uninstall_t
 Roles: company_admin, it_admin · Spec: [`installer-downloads`][installer-downloads]
 Signed links to the Downloader and the current agent packages.
 Request: none.
-Response `200`: array<object>, one per newest non-withdrawn `downloader` release per platform and `agent` release per platform and arch:
+Response `200`: array<object>, the newest `downloader` and `agent` release of each platform (B41: one agent package per platform):
 
 | field | type | notes |
 |---|---|---|
 | product | enum(agent\|downloader) | |
 | platform | enum(macos\|windows) | |
-| arch | enum(universal\|x64\|arm64) | macOS `universal`; Windows `x64`, `arm64` |
 | version | string | `x.y.z` |
 | size_bytes | int | |
 | sha256 | string | |
@@ -432,7 +431,7 @@ Response `200`: array<object>, one per newest non-withdrawn `downloader` release
 | expires_at | ISO-8601 datetime | |
 
 Errors: `403 FORBIDDEN` (manager, super_admin).
-Notes: a platform/arch with no live release is left out. URLs never logged.
+Notes: a product and platform with no release is left out. URLs never logged.
 
 ### `PUT /v1/deployment/min-agent-version`
 Roles: company_admin (it_admin `403` since round 6) · Spec: [`agent-updates`][agent-updates]
