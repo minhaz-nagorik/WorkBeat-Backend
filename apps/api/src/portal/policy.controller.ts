@@ -158,9 +158,19 @@ export class PolicyController {
   async patchProductivity(@Req() req: FastifyRequest, @Param('id') id: string, @Body() raw: unknown) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.edit');
-      const b = parse(z.object({ category: z.enum(['productive', 'neutral', 'unproductive']) }), raw);
-      const { rows: [r] } = await c.query(`UPDATE productivity_rules SET category = $2 WHERE id = $1 RETURNING ${PRULE}`, [idOrNone(id), b.category]);
-      if (!r) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
+      // Every field optional, at least one (edit-productivity-rules); the result is checked like POST.
+      const b = parse(z.object({ match_type: z.enum(['app', 'domain']).optional(), pattern: z.string().trim().min(1).max(512).optional(),
+        category: z.enum(['productive', 'neutral', 'unproductive']).optional(), department: z.string().trim().min(1).max(200).nullable().optional() })
+        .refine((o) => Object.keys(o).length > 0, 'Nothing to change'), raw);
+      const { rows: [cur] } = await c.query(`SELECT ${PRULE} FROM productivity_rules WHERE id = $1 FOR UPDATE`, [idOrNone(id)]);
+      if (!cur) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
+      const match = b.match_type ?? cur.match_type;
+      const pattern = match === 'domain' ? (b.pattern ?? cur.pattern).toLowerCase() : (b.pattern ?? cur.pattern);
+      if (match === 'domain' && !isBareHost(pattern)) throw new ApiError(422, 'VALIDATION_FAILED', 'Must be a bare host name', { fields: ['pattern'] });
+      const { rows: [r] } = await c.query( // a duplicate → 23505 → 409
+        `UPDATE productivity_rules SET match_type = $2, pattern = $3, category = $4, department = $5 WHERE id = $1 RETURNING ${PRULE}`,
+        [cur.id, match, pattern, b.category ?? cur.category, b.department === undefined ? cur.department : b.department],
+      );
       return { data: r };
     });
   }

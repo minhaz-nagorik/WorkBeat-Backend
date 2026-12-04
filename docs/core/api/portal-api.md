@@ -840,10 +840,10 @@ Notes: `created_by` set (derived, `0002`). No `policy_version` change.
 
 ### `PATCH /v1/productivity-rules/:id`
 Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
-Change a rule's category.
-Request: `category` enum(productive\|neutral\|unproductive), required.
-Response `200`: the rule `{ id, match_type, pattern, category, department }`.
-Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `422 VALIDATION_FAILED`.
+Edit a rule ([`edit-productivity-rules`][edit-productivity-rules]).
+Request: any of `match_type`, `pattern`, `category`, `department` (same types as `POST`), at least one. An omitted field keeps its value; the resulting rule is checked like `POST`.
+Response `200`: the rule `{ id, match_type, pattern, category, department }`. `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT` (duplicates another rule); `422 VALIDATION_FAILED` (empty body, or a `domain` pattern that is not a bare host name).
 Notes: re-categorises history in every later report; no `policy_version` change, no activity row written.
 
 ### `DELETE /v1/productivity-rules/:id`
@@ -1161,6 +1161,7 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [sensitive-domains]: ../../openspec/changes/serve-agent-policy/specs/sensitive-domains/spec.md
 [productivity-rules]: ../../openspec/changes/serve-agent-policy/specs/productivity-rules/spec.md
 [department-productivity-rules]: ../../openspec/changes/department-productivity-rules/specs/productivity-rules/spec.md
+[edit-productivity-rules]: ../../openspec/changes/edit-productivity-rules/specs/productivity-rules/spec.md
 [collection-notice]: ../../openspec/changes/serve-agent-policy/specs/collection-notice/spec.md
 [alerts-feed]: ../../openspec/changes/process-tamper-alerts/specs/alerts-feed/spec.md
 [screenshot-access]: ../../openspec/changes/ingest-activity/specs/screenshot-access/spec.md

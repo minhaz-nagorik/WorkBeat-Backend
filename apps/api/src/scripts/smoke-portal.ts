@@ -471,7 +471,15 @@ async function main() {
   expect(await call('GET', '/v1/sensitive-domains', it.token), 200);
   expect(await call('DELETE', `/v1/sensitive-domains/${sd.id}`, admin), 204);
   expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Code${run}`, category: 'productive' }), 201);
-  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'domain', pattern: `fun-${run}.example`, category: 'unproductive' }), 201);
+  const fun = expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'domain', pattern: `fun-${run}.example`, category: 'unproductive' }), 201);
+  // edit-productivity-rules: every field editable, checked like POST; a lone admin's edit applies at once
+  const ed = expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { pattern: `Play-${run}.example`, department: 'Marketing' }), 200);
+  assert.deepEqual([ed.pattern, ed.department, ed.category, ed.match_type], [`play-${run}.example`, 'Marketing', 'unproductive', 'domain']);
+  assert.equal(expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { department: null }), 200).department, null);
+  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { match_type: 'app', pattern: `Play${run}` }), 200);
+  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { match_type: 'domain' }), 422); // app name is no host
+  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { pattern: `code${run}` }), 409); // duplicates the Code rule, case ignored
+  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, {}), 422);
   const n0 = expect(await call('GET', '/v1/settings/notice', admin), 200);
   expect(await call('PUT', '/v1/settings/notice', admin, { notice_text: n0.notice_text + ` (${run})` }), 403, 'FORBIDDEN');
   assert.equal(expect(await call('GET', '/v1/settings/notice', admin), 200).notice_version, n0.notice_version);

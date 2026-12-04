@@ -57,7 +57,12 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/productivity-rules': { resource: 'productivity_rule', action: 'create',
     summary: async (x) => `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${x.body?.department ? ` for the ${x.body.department} department` : ''}` },
   'PATCH /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'update', target: id,
-    summary: async (x) => `Change how ${await rule('productivity_rules')(x)} is counted` },
+    summary: async (x) => {
+      const b = x.body ?? {};
+      const what = [b.match_type && `type ${b.match_type}`, b.pattern && `pattern ${b.pattern}`, b.category && `category ${CATEGORY[b.category] ?? b.category}`,
+        b.department !== undefined && (b.department ? `department ${b.department}` : 'the whole company')].filter(Boolean).join(', ');
+      return `Change the productivity rule for ${await rule('productivity_rules')(x)}${what ? ` to ${what}` : ''}`;
+    } },
   'DELETE /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'delete', target: id,
     summary: async (x) => `Remove the productivity rule for ${await rule('productivity_rules')(x)}` },
   'POST /v1/team/invitations': { resource: 'invitation', action: 'create',
