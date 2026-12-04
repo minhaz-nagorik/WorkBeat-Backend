@@ -1,5 +1,5 @@
 // Employee directory, CSV import, monitoring settings, pauses, notice evidence, screenshots (manage-employees).
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ADMIN, employeeFor, idOrNone, portalUser, TEAM_LEAD, User } from '../auth';
@@ -50,6 +50,7 @@ async function withPresence(c: Tx, rows: any[]) {
 
 const FULL = 'id, name, email, department, manager_user_id';
 const IMPORT_MAX_ROWS = 500;
+const bulkDeleteBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(5000) }); // 5000: "select everyone" in one request
 const SCREENSHOT_VIEW_SECONDS = 5 * 60;
 // Tiles load the thumbnail when the agent sent one, else the full JPEG, so pages stay small.
 const SCREENSHOT_PAGE = 24, SCREENSHOT_PAGE_MAX = 60;
@@ -216,17 +217,21 @@ export class EmployeesController {
     });
   }
 
-  // delete-employees: their live devices are released exactly as POST /v1/devices/:id/release does, then the
-  // employee row goes and ON DELETE CASCADE removes everything of theirs (0028). Devices stay, released, without them.
-  @Delete(':id')
-  async remove(@Req() req: FastifyRequest, @Param('id') id: string, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx(async (c) => {
+  // delete-employees, bulk-delete-employees: live devices are released exactly as POST /v1/devices/:id/release does,
+  // then the employee rows go and ON DELETE CASCADE removes everything of theirs (0028). Devices stay, released,
+  // without them. One transaction (one approval); any ID unknown or outside the caller's scope → 404, nothing deleted.
+  @Post('delete')
+  @HttpCode(200)
+  async removeMany(@Req() req: FastifyRequest, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.edit');
-      const e = await employeeFor(c, u, id);
-      await c.query('UPDATE devices SET released_at = now() WHERE employee_id = $1 AND released_at IS NULL', [e.id]);
-      await c.query('DELETE FROM employees WHERE id = $1', [e.id]);
+      const ids = [...new Set(parse(bulkDeleteBody, raw).ids)];
+      const { rows } = await c.query('SELECT id FROM employees WHERE id = ANY($1::uuid[]) AND (NOT $2 OR manager_user_id = $3)', [ids, u.team_only, u.id]);
+      if (rows.length !== ids.length) throw new ApiError(404, 'NOT_FOUND', 'Employee not found');
+      await c.query('UPDATE devices SET released_at = now() WHERE employee_id = ANY($1::uuid[]) AND released_at IS NULL', [ids]);
+      await c.query('DELETE FROM employees WHERE id = ANY($1::uuid[])', [ids]);
+      return { data: { deleted: ids.length } };
     });
-    res.status(204);
   }
 
   @Get(':id/notice-acknowledgements')

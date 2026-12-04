@@ -31,7 +31,10 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/employees/import': { resource: 'employee_import', action: 'import',
     summary: async (x) => `Import ${x.result?.data?.created ?? 0} employees from a CSV file` },
   'PATCH /v1/employees/:id': { resource: 'employee', action: 'update', target: id, summary: async (x) => `Change the details of ${await emp(x)}` },
-  'DELETE /v1/employees/:id': { resource: 'employee', action: 'delete', target: id, summary: async (x) => `Delete employee ${await emp(x)} and everything recorded about them` },
+  'POST /v1/employees/delete': { resource: 'employee', action: 'delete', summary: async (x) => {
+    const { rows } = await x.c.query('SELECT name FROM employees WHERE id = ANY($1::uuid[]) ORDER BY name', [x.body?.ids ?? []]);
+    return `Delete ${rows.length} employee${rows.length === 1 ? '' : 's'} and everything recorded about them: ${rows.map((r) => r.name).join(', ')}`;
+  } },
   'PUT /v1/employees/:id/monitoring-settings': { resource: 'monitoring_settings', action: 'update', target: id,
     summary: async (x) => `Change what is monitored for ${await emp(x)}` },
   'POST /v1/employees/:id/pauses': { resource: 'pause', action: 'create', target: id, summary: async (x) => `Pause monitoring of ${await emp(x)}` },

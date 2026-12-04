@@ -503,19 +503,20 @@ Request: `name`, `email`, `department`, `manager_user_id` as in POST, all option
 Response `200`: the employee as in GET (company_admin fields, without `presence`).
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT` (email); `422 VALIDATION_FAILED` (manager).
 
-### `DELETE /v1/employees/:id`
-Roles: employees.edit (a member's delete waits for approval) · Spec: [`delete-employees`][delete-employees]
-Delete an employee and everything recorded about them. Cannot be undone.
-Request: none.
-Response `204`.
+### `POST /v1/employees/delete`
+Roles: employees.edit (a member's delete waits for approval, as one change) · Spec: [`bulk-delete-employees`][bulk-delete-employees]
+Delete one or more employees and everything recorded about them, in one transaction. Cannot be undone.
+Request: `{ "ids": ["<uuid>", …] }`, 1 to 5000 IDs; a repeated ID counts once.
+Response `200 { "data": { "deleted": 3 } }`.
 Errors:
 
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | no `employees.edit` |
-| 404 | `NOT_FOUND` | unknown, other company, or already deleted |
+| 404 | `NOT_FOUND` | any ID unknown, of another company, outside a team-only caller's team, or already deleted; nothing is deleted |
+| 422 | `VALIDATION_FAILED` | `ids` empty, over 5000, or not UUIDs |
 
-Notes: first releases every device of the employee not yet released, exactly as `POST /v1/devices/:id/release`; then deletes the employee row, and `ON DELETE CASCADE` removes their settings, pauses, enrollment tokens, activity, summaries, screenshots, notice acknowledgements and alerts (0028). Screenshot files are queued and removed from storage by `/cron/cleanup`. The devices stay, released and without an employee, so their agents get `401 DEVICE_RELEASED` with `upload_until` = `released_at`; they appear in no device list. Past reports no longer count the employee. Their email is free at once.
+Notes: first releases every device of the employees not yet released, exactly as `POST /v1/devices/:id/release`; then deletes the employee rows, and `ON DELETE CASCADE` removes their settings, pauses, enrollment tokens, activity, summaries, screenshots, notice acknowledgements and alerts (0028). Screenshot files are queued and removed from storage by `/cron/cleanup`. The devices stay, released and without an employee, so their agents get `401 DEVICE_RELEASED` with `upload_until` = `released_at`; they appear in no device list. Past reports no longer count the employee. Their email is free at once.
 
 ### `POST /v1/employees/import/check`
 Roles: employees.edit · Spec: [`employee-directory`][employee-directory]
@@ -1133,6 +1134,7 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [department-productivity-rules]: ../../openspec/changes/department-productivity-rules/specs/productivity-rules/spec.md
 [edit-productivity-rules]: ../../openspec/changes/edit-productivity-rules/specs/productivity-rules/spec.md
 [delete-employees]: ../../openspec/changes/delete-employees/specs/employee-directory/spec.md
+[bulk-delete-employees]: ../../openspec/changes/bulk-delete-employees/specs/employee-directory/spec.md
 [collection-notice]: ../../openspec/changes/serve-agent-policy/specs/collection-notice/spec.md
 [alerts-feed]: ../../openspec/changes/process-tamper-alerts/specs/alerts-feed/spec.md
 [screenshot-access]: ../../openspec/changes/ingest-activity/specs/screenshot-access/spec.md
