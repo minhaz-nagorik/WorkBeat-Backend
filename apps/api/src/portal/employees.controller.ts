@@ -8,6 +8,7 @@ import { baseUrl } from '../http';
 import { Storage, thumbPath } from '../storage';
 import { isDay, localTime, MAX_RANGE_DAYS } from './reports.controller';
 import { listDevices } from './devices.controller';
+import { IMPORT_MAX_ROWS, parseCsv } from './csv-import';
 
 // Fallback for agents that do not report input: a 10-minute bucket is closed by the next sample and
 // sent with the next 10-minute sync, so a working employee's newest one can be ~31 minutes old.
@@ -49,7 +50,6 @@ async function withPresence(c: Tx, rows: any[]) {
 }
 
 const FULL = 'id, name, email, department, manager_user_id';
-const IMPORT_MAX_ROWS = 500;
 const bulkDeleteBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(5000) }); // 5000: "select everyone" in one request
 const SCREENSHOT_VIEW_SECONDS = 5 * 60;
 // Tiles load the thumbnail when the agent sent one, else the full JPEG, so pages stay small.
@@ -75,28 +75,6 @@ async function assertManager(c: Tx, id: string | null | undefined) {
   if (!id) return;
   const r = await c.query(`SELECT 1 FROM users WHERE id = $1 AND ${TEAM_LEAD}`, [id]);
   if (!r.rowCount) throw new ApiError(422, 'VALIDATION_FAILED', 'manager_user_id is not an enabled user of a team-only role', { fields: ['manager_user_id'] });
-}
-
-// Minimal RFC 4180 reader: quoted fields, "" escapes, CRLF or LF.
-export function parseCsv(text: string): string[][] {
-  text = text.replace(/^\uFEFF/, ''); // Excel's UTF-8 BOM
-  const rows: string[][] = [];
-  let row: string[] = [], cell = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') q = false;
-      else cell += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += ch;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter((r) => r.some((v) => v.trim()));
 }
 
 export type ImportReason = 'name_required' | 'email_invalid' | 'email_repeated' | 'email_exists' | 'manager_unknown';

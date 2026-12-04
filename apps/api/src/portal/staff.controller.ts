@@ -13,6 +13,7 @@ import { baseUrl } from '../http';
 import { sendMail } from '../mail';
 import { Storage } from '../storage';
 import { customDomain } from './company.controller';
+import { checkLines, importLines, refuse } from './csv-import';
 import { isBareHost } from './policy.controller';
 
 const TIER_ADDON: Record<string, number> = { off: 0, light: 0.5, standard: 1, intensive: 2 };
@@ -100,6 +101,15 @@ async function mailStaffInvitation(inviteToken: string, to: string) {
 
 // An agent release changes every company's policy (new min_agent_version and update package).
 const bumpAllPolicies = (c: Tx) => c.query("UPDATE companies SET policy_version = nextval('policy_version_seq')");
+
+// WorkBeat private sites from CSV (import-policy-lists): one website per line, as the single add.
+async function checkPlatformSites(c: Tx, body: unknown) {
+  const taken = new Set((await c.query('SELECT lower(pattern) AS k FROM platform_sensitive_domains')).rows.map((r) => r.k as string));
+  return checkLines(importLines(body, 'website'), ([raw = '']) => {
+    const pattern = raw.toLowerCase();
+    return { row: { pattern }, key: pattern, reasons: !pattern ? ['pattern_required'] : isBareHost(pattern) ? [] : ['pattern_invalid'] };
+  }, taken);
+}
 
 @Controller('v1/staff')
 export class StaffController {
@@ -459,6 +469,32 @@ export class StaffController {
       );
       res.status(201);
       return { data: { ...r, created_by_name: u.name } };
+    });
+  }
+
+  // import-policy-lists: check = read-only; import = all or nothing, 201 { created }.
+  @Post('sensitive-domains/import/check')
+  @HttpCode(200)
+  async checkSensitiveImport(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      await staffUser(c, req);
+      const { rows, invalid } = await checkPlatformSites(c, req.body);
+      return { data: { rows: rows.length, invalid } };
+    });
+  }
+
+  @Post('sensitive-domains/import')
+  async importSensitive(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
+    return this.db.tx(async (c) => {
+      const u = await staffUser(c, req);
+      const { rows, invalid } = await checkPlatformSites(c, req.body);
+      refuse(invalid);
+      await c.query( // unique on lower(pattern) → 23505 → 409, nothing written
+        'INSERT INTO platform_sensitive_domains (pattern, created_by) SELECT x.pattern, $2 FROM jsonb_to_recordset($1) AS x(pattern text)',
+        [JSON.stringify(rows), u.id],
+      );
+      res.status(201);
+      return { data: { created: rows.length } };
     });
   }
 

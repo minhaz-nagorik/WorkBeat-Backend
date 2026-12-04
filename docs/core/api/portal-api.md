@@ -825,6 +825,33 @@ Request: none.
 Response `204`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`.
 
+### `POST /v1/productivity-rules/import`, `POST /v1/block-rules/import`, `POST /v1/sensitive-domains/import`
+Roles: policy.edit (a member's import waits for approval) · Spec: [`import-policy-lists`][import-policy-lists]
+Import a policy list from CSV. Each has a read-only `…/import/check` that answers `200` `rows` int, `invalid` array<{ `line` int, `reasons` array<string> }> and never waits for approval.
+Request: the raw file as the body with `Content-Type: text/csv`, UTF-8, at most 2 MiB and 500 rows, header row optional. Columns:
+
+| route | columns | header spotted by |
+|---|---|---|
+| productivity-rules | `type` (`app` or `website`), app or website, `count as`, department (optional) | first cell `type` |
+| block-rules | website (whole websites only, A20), reason (optional) | first cell `website` |
+| sensitive-domains | website | first cell `website` |
+
+Response `201`: `created` int.
+
+Errors:
+
+| status | code | when |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | body not `text/csv` |
+| 403 | `FORBIDDEN` | no `policy.edit` |
+| 409 | `CONFLICT` | a concurrent write added one of the entries |
+| 413 | `PAYLOAD_TOO_LARGE` | over 500 rows or 2 MiB |
+| 422 | `VALIDATION_FAILED` | no data rows, or any invalid row; carries `lines` array<int> and `invalid` array<{ `line`, `reasons` }> |
+
+Staff import WorkBeat's own private sites the same way at `POST /v1/staff/sensitive-domains/import` (and `…/check`), one `website` column, staff only; it waits for another staff member's approval like the single add.
+
+Notes: all or nothing; each line gets the checks of the list's single add. Reasons: `type_invalid`, `pattern_required`, `pattern_invalid`, `category_invalid`, `department_invalid`, `reason_too_long`, `private_already`, `repeated` (on another line), `exists` (already on the list).
+
 ### `GET /v1/settings/notice`
 Roles: company_admin · Spec: [`collection-notice`][collection-notice]
 The collection notice employees acknowledge.
@@ -1142,3 +1169,4 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [calendar-and-timesheets]: ../../openspec/changes/report-usage/specs/calendar-and-timesheets/spec.md
 [data-export]: ../../openspec/changes/report-usage/specs/data-export/spec.md
 [dashboard-summary]: ../../openspec/changes/report-usage/specs/dashboard-summary/spec.md
+[import-policy-lists]: ../../openspec/changes/import-policy-lists/specs/import-policy-lists/spec.md

@@ -31,6 +31,11 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/employees/import': { resource: 'employee_import', action: 'import',
     summary: async (x) => `Import ${x.result?.data?.created ?? 0} employees from a CSV file` },
   'PATCH /v1/employees/:id': { resource: 'employee', action: 'update', target: id, summary: async (x) => `Change the details of ${await emp(x)}` },
+  'POST /v1/productivity-rules/import': { resource: 'productivity_rule', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} productivity rules from a CSV file` },
+  'POST /v1/block-rules/import': { resource: 'block_rule', action: 'import', summary: async (x) => `Import ${x.result?.data?.created ?? 0} blocked websites from a CSV file` },
+  'POST /v1/sensitive-domains/import': { resource: 'sensitive_domain', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} private sites from a CSV file` },
   'POST /v1/employees/delete': { resource: 'employee', action: 'delete', summary: async (x) => {
     const { rows } = await x.c.query('SELECT name FROM employees WHERE id = ANY($1::uuid[]) ORDER BY name', [x.body?.ids ?? []]);
     return `Delete ${rows.length} employee${rows.length === 1 ? '' : 's'} and everything recorded about them: ${rows.map((r) => r.name).join(', ')}`;
@@ -102,6 +107,8 @@ const STAFF_APPROVAL: Record<string, Spec> = {
   'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
     summary: async (x) => `Publish WorkBeat ${x.body?.version} for ${x.body?.platform === 'macos' ? 'Mac' : 'Windows'} and update every computer to it` },
   'POST /v1/staff/sensitive-domains': { resource: 'platform_sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a WorkBeat private site` },
+  'POST /v1/staff/sensitive-domains/import': { resource: 'platform_sensitive_domain', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} WorkBeat private sites from a CSV file` },
   'DELETE /v1/staff/sensitive-domains/:id': { resource: 'platform_sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${(await one(x.c, 'SELECT pattern FROM platform_sensitive_domains WHERE id = $1', x.params.id)).pattern ?? 'a site'} as a WorkBeat private site` },
   'POST /v1/staff/invitations': { resource: 'staff_invitation', action: 'create', summary: async (x) => `Invite ${x.body?.email} to the WorkBeat staff` },

@@ -1,10 +1,11 @@
 // Block rules, sensitive domains, productivity rules and the collection notice (serve-agent-policy).
 // Triggers in 0001 raise companies.policy_version on every block-rule and sensitive-domain write.
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ADMIN, idOrNone, NO_COMPANY_ROLE, portalUser } from '../auth';
-import { ApiError, Db, parse } from '../core';
+import { ApiError, Db, parse, Tx } from '../core';
+import { checkLines, importLines, refuse } from './csv-import';
 
 const NOTICE_MAX = 10_000;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -31,9 +32,130 @@ const RULE = 'id, type, pattern, reason, created_at';
 // department NULL = the whole company (department-productivity-rules).
 const PRULE = 'id, match_type, pattern, category, department';
 
+// import-policy-lists: each list's CSV lines checked as its single add route checks one (all or nothing).
+const CATEGORIES = ['productive', 'neutral', 'unproductive'];
+const keys = async (c: Tx, sql: string) => new Set((await c.query(sql)).rows.map((r) => r.k as string));
+
+async function checkProductivity(c: Tx, body: unknown) {
+  const taken = await keys(c, `SELECT lower(btrim(coalesce(department, ''))) || '|' || match_type || '|' || lower(pattern) AS k
+    FROM productivity_rules WHERE company_id = app_company_id()`);
+  return checkLines(importLines(body, 'type'), ([type = '', raw = '', cat = '', dept = '']) => {
+    const t = type.toLowerCase(), match = t === 'app' ? 'app' : t === 'website' || t === 'domain' ? 'domain' : null;
+    const pattern = match === 'domain' ? raw.toLowerCase() : raw, category = cat.toLowerCase(), reasons: string[] = [];
+    if (!match) reasons.push('type_invalid');
+    if (!pattern) reasons.push('pattern_required');
+    else if (pattern.length > 512 || (match === 'domain' && !isBareHost(pattern))) reasons.push('pattern_invalid');
+    if (!CATEGORIES.includes(category)) reasons.push('category_invalid');
+    if (dept.length > 200) reasons.push('department_invalid');
+    return { row: { match_type: match, pattern, category, department: dept || null }, key: `${dept.toLowerCase()}|${match}|${pattern.toLowerCase()}`, reasons };
+  }, taken);
+}
+
+async function checkBlock(c: Tx, body: unknown) { // whole websites only, as the single add (A20)
+  const taken = await keys(c, "SELECT lower(pattern) AS k FROM block_rules WHERE company_id = app_company_id() AND type = 'domain'");
+  return checkLines(importLines(body, 'website'), ([raw = '', reason = '']) => {
+    const pattern = raw.toLowerCase(), reasons: string[] = [];
+    if (!pattern) reasons.push('pattern_required');
+    else if (!isBareHost(pattern)) reasons.push('pattern_invalid');
+    if (reason.length > 500) reasons.push('reason_too_long');
+    return { row: { type: 'domain', pattern, reason: reason || null }, key: pattern, reasons };
+  }, taken);
+}
+
+async function checkSensitive(c: Tx, body: unknown) {
+  const taken = await keys(c, 'SELECT lower(pattern) AS k FROM sensitive_domains WHERE company_id = app_company_id()');
+  const platform = await keys(c, 'SELECT lower(pattern) AS k FROM platform_sensitive_domains');
+  return checkLines(importLines(body, 'website'), ([raw = '']) => {
+    const pattern = raw.toLowerCase(), reasons: string[] = [];
+    if (!pattern) reasons.push('pattern_required');
+    else if (!isBareHost(pattern)) reasons.push('pattern_invalid');
+    else if (platform.has(pattern)) reasons.push('private_already');
+    return { row: { pattern }, key: pattern, reasons };
+  }, taken);
+}
+
 @Controller('v1')
 export class PolicyController {
   constructor(@Inject(Db) private db: Db) {}
+
+  // import-policy-lists: check = read-only, never waits for approval; import = all or nothing, 201 { created }.
+  @Post('productivity-rules/import/check')
+  @HttpCode(200)
+  async checkProductivityImport(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkProductivity(c, req.body);
+      return { data: { rows: rows.length, invalid } };
+    });
+  }
+
+  @Post('productivity-rules/import')
+  async importProductivity(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkProductivity(c, req.body);
+      refuse(invalid);
+      await c.query( // productivity_rules_unique: a concurrent add of the same rule → 409, nothing written
+        `INSERT INTO productivity_rules (company_id, match_type, pattern, category, department, created_by)
+         SELECT $1, x.match_type, x.pattern, x.category, x.department, $3
+           FROM jsonb_to_recordset($2) AS x(match_type text, pattern text, category text, department text)`,
+        [u.company_id, JSON.stringify(rows), u.id],
+      );
+      res.status(201);
+      return { data: { created: rows.length } };
+    });
+  }
+
+  @Post('block-rules/import/check')
+  @HttpCode(200)
+  async checkBlockImport(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkBlock(c, req.body);
+      return { data: { rows: rows.length, invalid } };
+    });
+  }
+
+  @Post('block-rules/import')
+  async importBlock(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkBlock(c, req.body);
+      refuse(invalid);
+      await c.query( // block_rules_unique → 409
+        `INSERT INTO block_rules (company_id, type, pattern, reason, created_by)
+         SELECT $1, x.type, x.pattern, x.reason, $3 FROM jsonb_to_recordset($2) AS x(type text, pattern text, reason text)`,
+        [u.company_id, JSON.stringify(rows), u.id],
+      );
+      res.status(201);
+      return { data: { created: rows.length } };
+    });
+  }
+
+  @Post('sensitive-domains/import/check')
+  @HttpCode(200)
+  async checkSensitiveImport(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkSensitive(c, req.body);
+      return { data: { rows: rows.length, invalid } };
+    });
+  }
+
+  @Post('sensitive-domains/import')
+  async importSensitive(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'policy.edit');
+      const { rows, invalid } = await checkSensitive(c, req.body);
+      refuse(invalid);
+      await c.query( // sensitive_domains_unique → 409
+        `INSERT INTO sensitive_domains (company_id, pattern, created_by) SELECT $1, x.pattern, $3 FROM jsonb_to_recordset($2) AS x(pattern text)`,
+        [u.company_id, JSON.stringify(rows), u.id],
+      );
+      res.status(201);
+      return { data: { created: rows.length } };
+    });
+  }
 
   @Get('block-rules')
   async blockRules(@Req() req: FastifyRequest) {

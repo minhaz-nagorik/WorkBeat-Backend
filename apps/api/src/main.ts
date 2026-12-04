@@ -105,7 +105,7 @@ async function main() {
   f.addHook('onRoute', (r) => {
     if (r.url === '/v1/agents/activity') r.bodyLimit = LIMITS.activityBodyBytes;
   });
-  f.addContentTypeParser('text/csv', { parseAs: 'string', bodyLimit: 2 * 1024 * 1024 }, (_req, body, done) => done(null, body)); // employee import
+  f.addContentTypeParser('text/csv', { parseAs: 'string', bodyLimit: 2 * 1024 * 1024 }, (_req, body, done) => done(null, body)); // CSV imports (employees, policy lists)
   f.addHook('onRequest', async (req, reply) => {
     reply.header('X-Request-Id', req.id);
     if (req.headers['x-device-key'] !== undefined && failsOf(req.ip) >= LIMITS.ratePerIpAuthFailures) {
