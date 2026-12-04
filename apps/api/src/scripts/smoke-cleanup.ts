@@ -179,6 +179,15 @@ async function main() {
   assert.equal(objects.has(sBroken.path), false);
   ok('screenshots: file and thumbnail before row; missing file counted; refused kept then retried; pending > 24 h');
 
+  // delete-employees (0028): a cascade-deleted screenshot row queues its files; the next run removes them.
+  const sGone = await shot(A, aDev, ago(1), { thumb: true });
+  await q('DELETE FROM screenshots WHERE id = $1', [sGone.id]);
+  assert.equal(objects.has(sGone.path), true, 'the row delete leaves the file to the job');
+  assert.deepEqual(await runAll(), { screenshot_files: 1 }, 'one queued file removed');
+  assert.equal(objects.has(sGone.path), false); assert.equal(objects.has(sGone.path.replace(/\.jpg$/, '.thumb.jpg')), false, 'queued thumbnail removed');
+  assert.equal((await q('SELECT 1 FROM storage_deletions WHERE storage_path = $1', [sGone.path])).rowCount, 0, 'queue emptied');
+  ok('queued files of deleted rows: file and thumbnail removed, queue emptied');
+
   const parts = (await q(`SELECT c.relname, pg_get_expr(c.relpartbound, c.oid) AS b FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
      JOIN pg_class p ON p.oid = i.inhparent WHERE p.relname = 'app_sessions'`)).rows;
   const ends = parts.map((r) => new Date(/TO \('([^']+)'\)/.exec(r.b)![1]));

@@ -65,9 +65,9 @@ INSERT INTO monitoring_pauses (company_id, employee_id, starts_at, ends_at, reas
   ('aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000e1', now() + interval '1 day', now() + interval '3 days', 'sick_leave', 'aaaaaaaa-0000-0000-0000-0000000000a1');
 SELECT pg_temp.ok(true, 'a cancelled pause no longer blocks a new one');
 
-SELECT pg_temp.raises($$UPDATE employees SET archived_at = now()$$, 'EMPLOYEE_HAS_DEVICES', 'an employee with a seat-holding device cannot be removed');
+SELECT pg_temp.raises($$DELETE FROM employees$$, 'devices_no_employee_released', 'an employee with a seat-holding device cannot be removed');
 UPDATE devices SET released_at = now();
-UPDATE employees SET archived_at = now();
+DELETE FROM employees;
 SELECT pg_temp.ok(true, 'a released device no longer blocks removing its employee (0003 counts deactivated bindings)');
 
 -- staff: counts and token deletion without seeing devices or tokens

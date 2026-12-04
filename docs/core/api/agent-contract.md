@@ -119,12 +119,14 @@ The uninstaller calls `POST /v1/agents/uninstall` (B36): it frees the seat and t
 
 A released key is still accepted on `POST /v1/agents/activity`, `POST /v1/agents/screenshots` and
 `POST /v1/agents/screenshots/:id/confirm` for 7 days after `released_at`; the records are stored
-under the released binding (B21, D45). Every other route answers it `401 DEVICE_RELEASED`. Records
+under the released binding (B21, D45). Every other route answers it `401 DEVICE_RELEASED`. A device whose employee was deleted
+(delete-employees) gets `401 DEVICE_RELEASED` on every route but the uninstall, with `upload_until` equal to
+`released_at`: nothing more is stored, and the agent wipes at once. No agent change: the reaction is the one above. Records
 always belong to the binding whose key uploaded them; nothing is re-credited by time (D48).
 
 **Portal-only codes** (the web platform, not the agents): `UNAUTHENTICATED` 401, `FORBIDDEN` 403,
 `NOT_FOUND` 404, `INVITATION_INVALID` 404, `CONFLICT` 409,
-`EMPLOYEE_HAS_DEVICES` 409, `INVITATION_EXPIRED` 410, `EXPORT_TOO_LARGE` 422,
+`INVITATION_EXPIRED` 410, `EXPORT_TOO_LARGE` 422,
 `WEBHOOK_SIGNATURE_INVALID` 400 (Stripe only).
 
 `ENROLLMENT_TOKEN_REVOKED` in the agents' list is never returned: there are no portal tokens since

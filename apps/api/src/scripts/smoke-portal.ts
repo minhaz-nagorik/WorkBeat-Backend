@@ -675,7 +675,6 @@ async function main() {
     ok('usage summaries: cron secret, same reports before and after, late batch, timezone change');
   } else console.log('skip usage summaries: CRON_SECRET not set');
 
-  expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 409, 'EMPLOYEE_HAS_DEVICES');
   expect(await call('POST', `/v1/devices/${dev.device_id}/release`, mgr.token), 403);
   const askRelease = expect(await call('POST', `/v1/devices/${dev.device_id}/release`, it.token), 202).change;
   assert.match(askRelease.summary, /^Release computer \S+/);
@@ -692,28 +691,27 @@ async function main() {
   assert.ok(expect(await call('GET', '/v1/devices?status=uninstalled', it.token), 200).some((x: any) => x.id === dev.device_id));
   expect(await call('POST', '/v1/agents/uninstall', undefined, undefined, dk), 401, 'DEVICE_REVOKED');
   expect(await call('POST', `/v1/devices/${dev.device_id}/release`, it.token), 409, 'CONFLICT');
-  expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 204);
-  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { name: 'x' }), 409);
-  ok('release frees the employee; uninstall after release; archive; archived is read-only');
+  ok('release frees the employee; uninstall after release');
 
-  // restore (D46): a returning employee is restored, not created again
-  const adaMail = `ada-${run}@example.test`;
-  const reImp = await call('POST', '/v1/employees/import', admin, `Ada back,${adaMail.toUpperCase()},,\n`, { 'content-type': 'text/csv' });
-  expect(reImp, 422); assert.deepEqual(reImp.json.lines, [1]); assert.equal(reImp.json.archived[0].employee_id, ada.id);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, it.token), 403);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, mgr.token), 403);
-  const ada2 = expect(await call('POST', '/v1/employees', admin, { name: 'Ada two', email: adaMail }), 201); // the email is free while archived
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 409, 'CONFLICT');
-  assert.ok(expect(await call('GET', `/v1/employees/${ada.id}`, admin), 200).archived_at);
-  expect(await call('DELETE', `/v1/employees/${ada2.id}`, admin), 204);
-  const back = expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 200);
-  assert.equal(back.id, ada.id); assert.equal(back.archived_at, null); assert.equal(back.presence, 'no_device');
-  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: 'Back' }), 200);
-  assert.equal(expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 200).archived_at, null); // not archived: unchanged
+  // delete-employees: a live device is released with the delete; the agent gets DEVICE_RELEASED with no upload window
+  const bo = expect(await call('POST', '/v1/employees', admin, { name: 'Bo', email: `bo-${run}@example.test` }), 201);
+  const boTok = expect(await call('POST', '/v1/license/validate', undefined, { employee_id: bo.id }, { 'x-license-key': key }), 200).enrollment_token;
+  const boDev = expect(await call('POST', '/v1/devices/enroll', boTok, { hostname: `bo-${run}`, os: 'macos', os_version: '15.1', arch: 'arm64', hardware_id: `hw-bo-${run}`, agent_version: '1.0.0' }), 201);
+  const bk = { 'x-device-key': boDev.device_key };
+  expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, bk), 200);
+  expect(await call('DELETE', `/v1/employees/${bo.id}`, mgr.token), 403);
+  expect(await call('DELETE', `/v1/employees/${bo.id}`, admin), 204);
+  expect(await call('GET', `/v1/employees/${bo.id}`, admin), 404);
+  expect(await call('DELETE', `/v1/employees/${bo.id}`, admin), 404);
+  const rel = await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, bk);
+  expect(rel, 401, 'DEVICE_RELEASED'); assert.equal(rel.json.upload_until, rel.json.released_at);
+  expect(await call('POST', '/v1/agents/activity', undefined, { batch_id: randomUUID(), sessions: [] }, bk), 401, 'DEVICE_RELEASED');
+  expect(await call('GET', `/v1/devices/${boDev.device_id}`, it.token), 404); // kept for its agent, shown nowhere
+  expect(await call('POST', '/v1/agents/uninstall', undefined, undefined, bk), 204); // B36 still works
+  expect(await call('POST', '/v1/employees', admin, { name: 'Bo again', email: `bo-${run}@example.test` }), 201); // email free
   expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 204);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin, { email: 'nope' }), 422);
-  assert.equal(expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin, { email: `ada.new-${run}@example.test` }), 200).email, `ada.new-${run}@example.test`);
-  ok('restore: same id, email clash 409, new email, roles, import refuses archived email');
+  expect(await call('GET', `/v1/employees/${ada.id}/screenshots?from=${today}&to=${today}`, admin), 404);
+  ok('delete: releases live devices, agent drained at once, uninstall still works, email free, history gone');
 
   expect(await call('DELETE', `/v1/team/users/${mgr.id}`, admin), 204);
   expect(await call('GET', '/v1/me', mgr.token), 401, 'UNAUTHENTICATED');

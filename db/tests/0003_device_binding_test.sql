@@ -40,9 +40,9 @@ SELECT pg_temp.raises($$INSERT INTO devices (company_id, employee_id, key_hash, 
   VALUES ('aaaaaaaa-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000e2', 'kNadia', 'lt-017', 'windows', '11', 'x64', 'DEV-1', '1.0.0')$$,
   'devices_hardware', 'a second live binding for the same device ID is refused');
 
-SELECT pg_temp.raises($$UPDATE employees SET archived_at = now() WHERE name = 'Karim'$$, 'EMPLOYEE_HAS_DEVICES', 'Karim cannot be removed while his binding is live');
+SELECT pg_temp.raises($$DELETE FROM employees WHERE name = 'Karim'$$, 'devices_no_employee_released', 'Karim cannot be removed while his binding is live');
 UPDATE devices SET deactivated_at = now(), key_hash = NULL WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000d1';
-SELECT pg_temp.raises($$UPDATE employees SET archived_at = now() WHERE name = 'Karim'$$, 'EMPLOYEE_HAS_DEVICES', 'a deactivated binding still blocks removal');
+SELECT pg_temp.raises($$DELETE FROM employees WHERE name = 'Karim'$$, 'devices_no_employee_released', 'a deactivated binding still blocks removal');
 UPDATE devices SET deactivated_at = NULL, key_hash = 'kKarim' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000d1';
 
 UPDATE devices SET released_at = now() - interval '2 hours' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000d1';
@@ -53,7 +53,7 @@ INSERT INTO devices (id, company_id, employee_id, key_hash, hostname, os, os_ver
 SELECT pg_temp.ok((SELECT count(*) FROM devices WHERE hardware_id = 'DEV-1') = 2, 'after release the same device ID makes a new binding for Nadia');
 SELECT pg_temp.ok((SELECT employee_id FROM auth_device('kKarim')) = 'aaaaaaaa-0000-0000-0000-0000000000e1'
   AND (SELECT employee_id FROM auth_device('kNadia')) = 'aaaaaaaa-0000-0000-0000-0000000000e2', 'each key resolves to its own binding''s employee');
-UPDATE employees SET archived_at = now() WHERE name = 'Karim';
+DELETE FROM employees WHERE name = 'Karim';
 SELECT pg_temp.ok(true, 'after release Karim can be removed');
 
 SELECT pg_temp.ok((SELECT alert_email->'types' ? 'duplicate_device_id' FROM companies WHERE slug = 'acme'), 'new companies are alerted about duplicate device IDs');

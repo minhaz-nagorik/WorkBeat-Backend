@@ -26,7 +26,7 @@ DO $$ BEGIN
   BEGIN
     INSERT INTO employees (company_id, name) VALUES ('aaaaaaaa-0000-0000-0000-000000000001', 'No Email');
     RAISE EXCEPTION 'FAIL: an employee without an email was accepted';
-  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'ok  a non-archived employee needs an email';
+  EXCEPTION WHEN not_null_violation THEN RAISE NOTICE 'ok  an employee needs an email';
   END;
 END $$;
 

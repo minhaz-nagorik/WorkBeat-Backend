@@ -63,7 +63,7 @@ async function reportRange(c: Tx, u: User, q: Record<string, string | undefined>
   if (q.employee_id) ids = [(await employeeFor(c, u, q.employee_id)).id];
   else {
     const { rows } = await c.query(
-      `SELECT id FROM employees WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2) AND archived_at IS NULL -- totals leave out archived
+      `SELECT id FROM employees WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2)
          AND ($3::text IS NULL OR manager_user_id::text = $3) AND ($4::text IS NULL OR department = $4)`,
       [u.team_only, u.id, q.manager_user_id ?? null, q.department ?? null],
     );

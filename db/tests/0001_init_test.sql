@@ -84,12 +84,12 @@ SELECT pg_temp.ok((SELECT released FROM auth_device('dk1')), 'released device ke
 -- ---------------------------------------------------------------- every device has an employee (D47)
 SELECT pg_temp.raises($$INSERT INTO devices (company_id, key_hash, hostname, os, os_version, arch, hardware_id, agent_version, deactivated_at)
   VALUES ('aaaaaaaa-0000-0000-0000-000000000001', NULL, 'h9', 'macos', '14', 'arm64', 'HW9', '1.0.0', now())$$,
-  'employee_id', 'a device without an employee is refused');
-SELECT pg_temp.raises($$UPDATE employees SET archived_at = now() WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000e2'$$,
-  'EMPLOYEE_HAS_DEVICES', 'an employee with an unreleased device cannot be removed');
+  'devices_no_employee_released', 'a device without an employee is refused unless released (0028)');
+SELECT pg_temp.raises($$DELETE FROM employees WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000e2'$$,
+  'devices_no_employee_released', 'an employee with an unreleased device cannot be removed');
 SAVEPOINT s1;
 UPDATE devices SET released_at = now() WHERE employee_id = 'aaaaaaaa-0000-0000-0000-0000000000e2';
-UPDATE employees SET archived_at = now() WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000e2';
+DELETE FROM employees WHERE id = 'aaaaaaaa-0000-0000-0000-0000000000e2';
 SELECT pg_temp.ok(true, 'after release the employee can be removed');
 ROLLBACK TO SAVEPOINT s1;
 
