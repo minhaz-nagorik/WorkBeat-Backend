@@ -472,14 +472,29 @@ async function main() {
   expect(await call('DELETE', `/v1/sensitive-domains/${sd.id}`, admin), 204);
   expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Code${run}`, category: 'productive' }), 201);
   const fun = expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'domain', pattern: `fun-${run}.example`, category: 'unproductive' }), 201);
-  // edit-productivity-rules: every field editable, checked like POST; a lone admin's edit applies at once
-  const ed = expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { pattern: `Play-${run}.example`, department: 'Marketing' }), 200);
+  // rules-for-chosen-departments: one rule per department in one request, all or nothing
+  const multi = expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: ['Eng', 'Ops'] }), 201);
+  assert.deepEqual(multi.map((r: any) => r.department), ['Eng', 'Ops']);
+  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: ['Qa', 'eng'] }), 409);
+  assert.equal(expect(await call('GET', '/v1/productivity-rules', admin), 200).filter((r: any) => r.pattern === `Multi${run}`).length, 2); // Qa not added
+  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: [] }), 422);
+  // a group's rules replaced in one request; old IDs then 404; the group deleted in one request
+  const grp = expect(await call('POST', '/v1/productivity-rules/replace', admin, { ids: multi.map((r: any) => r.id), match_type: 'app', pattern: `Multi${run}`, category: 'neutral', departments: ['Eng', 'Qa'] }), 200);
+  assert.deepEqual(grp.map((r: any) => [r.department, r.category]), [['Eng', 'neutral'], ['Qa', 'neutral']]);
+  expect(await call('POST', '/v1/productivity-rules/replace', admin, { ids: multi.map((r: any) => r.id), match_type: 'app', pattern: `Multi${run}`, category: 'neutral' }), 404);
+  expect(await call('POST', '/v1/productivity-rules/delete', admin, { ids: grp.map((r: any) => r.id) }), 200);
+  expect(await call('POST', '/v1/productivity-rules/delete', admin, { ids: grp.map((r: any) => r.id) }), 404);
+  // edit through replace (rules-for-chosen-departments): every field editable, checked like POST; new IDs each time
+  const rp = (ids: string[], body: object) => call('POST', '/v1/productivity-rules/replace', admin, { ids, ...body });
+  const [ed] = expect(await rp([fun.id], { match_type: 'domain', pattern: `Play-${run}.example`, category: 'unproductive', departments: ['Marketing'] }), 200);
   assert.deepEqual([ed.pattern, ed.department, ed.category, ed.match_type], [`play-${run}.example`, 'Marketing', 'unproductive', 'domain']);
-  assert.equal(expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { department: null }), 200).department, null);
-  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { match_type: 'app', pattern: `Play${run}` }), 200);
-  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { match_type: 'domain' }), 422); // app name is no host
-  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, { pattern: `code${run}` }), 409); // duplicates the Code rule, case ignored
-  expect(await call('PATCH', `/v1/productivity-rules/${fun.id}`, admin, {}), 422);
+  const [co] = expect(await rp([ed.id], { match_type: 'domain', pattern: `play-${run}.example`, category: 'unproductive', department: null }), 200);
+  assert.equal(co.department, null);
+  const [ap] = expect(await rp([co.id], { match_type: 'app', pattern: `Play${run}`, category: 'unproductive' }), 200);
+  expect(await rp([ap.id], { match_type: 'domain', pattern: `Play${run}`, category: 'unproductive' }), 422); // app name is no host
+  expect(await rp([ap.id], { match_type: 'app', pattern: `code${run}`, category: 'productive' }), 409); // duplicates the Code rule, case ignored
+  expect(await rp([ap.id], {}), 422);
+  expect(await call('PATCH', `/v1/productivity-rules/${ap.id}`, admin, { category: 'neutral' }), 404); // the single-rule routes are gone
   const n0 = expect(await call('GET', '/v1/settings/notice', admin), 200);
   expect(await call('PUT', '/v1/settings/notice', admin, { notice_text: n0.notice_text + ` (${run})` }), 403, 'FORBIDDEN');
   assert.equal(expect(await call('GET', '/v1/settings/notice', admin), 200).notice_version, n0.notice_version);

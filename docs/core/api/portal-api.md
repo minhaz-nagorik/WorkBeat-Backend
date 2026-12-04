@@ -804,26 +804,27 @@ Request:
 | pattern | string | yes | `domain`: bare host name; `app`: non-empty app name or bundle ID |
 | category | enum(productive\|neutral\|unproductive) | yes | |
 | department | string\|null | no | 1–200 characters after trimming; omitted or `null` = the whole company |
+| departments | array<string> | no | instead of `department`: 1–200 departments, one rule each, all or nothing ([`rules-for-chosen-departments`][rules-for-chosen-departments]) |
 
-Response `201`: the rule.
-Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(department, match_type, lower(pattern))`, department compared ignoring case and surrounding spaces); `422 VALIDATION_FAILED`.
+Response `201`: the rule; with `departments`, an array of the rules in the order sent.
+Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(department, match_type, lower(pattern))`, department compared ignoring case and surrounding spaces; with `departments` nothing is added); `422 VALIDATION_FAILED` (also both `department` and `departments`, or `departments` empty).
 Notes on matching: for an employee, rules for their current department win over company rules; among domains the longest match wins; otherwise `neutral`.
 Notes: `created_by` set (derived, `0002`). No `policy_version` change.
 
-### `PATCH /v1/productivity-rules/:id`
-Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
-Edit a rule ([`edit-productivity-rules`][edit-productivity-rules]).
-Request: any of `match_type`, `pattern`, `category`, `department` (same types as `POST`), at least one. An omitted field keeps its value; the resulting rule is checked like `POST`.
-Response `200`: the rule `{ id, match_type, pattern, category, department }`. `202 PENDING_APPROVAL` when it waits for approval.
-Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT` (duplicates another rule); `422 VALIDATION_FAILED` (empty body, or a `domain` pattern that is not a bare host name).
-Notes: re-categorises history in every later report; no `policy_version` change, no activity row written.
+### `POST /v1/productivity-rules/replace`
+Roles: policy.edit · Spec: [`rules-for-chosen-departments`][rules-for-chosen-departments]
+Replace a group of rules, such as one app's rules for several departments, with new ones. The console's Edit and category change.
+Request: `ids` array<uuid> (1–200, the rules to replace) plus the `POST /v1/productivity-rules` body (`department` or `departments`).
+Response `200`: the new rules, in the order of `departments`. `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing changes); `409 CONFLICT` (a new rule duplicates a rule outside `ids`; nothing changes); `422 VALIDATION_FAILED`.
+Notes: one transaction: the old rules are deleted, then the new ones added, with new IDs.
 
-### `DELETE /v1/productivity-rules/:id`
-Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
-Remove a productivity rule.
-Request: none.
-Response `204`.
-Errors: `403 FORBIDDEN`; `404 NOT_FOUND`.
+### `POST /v1/productivity-rules/delete`
+Roles: policy.edit · Spec: [`rules-for-chosen-departments`][rules-for-chosen-departments]
+Delete a group of rules.
+Request: `ids` array<uuid>, 1–200.
+Response `200`: `deleted` int.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing is deleted); `422 VALIDATION_FAILED`.
 
 ### `POST /v1/productivity-rules/import`, `POST /v1/block-rules/import`, `POST /v1/sensitive-domains/import`
 Roles: policy.edit (a member's import waits for approval) · Spec: [`import-policy-lists`][import-policy-lists]
@@ -1170,3 +1171,4 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [data-export]: ../../openspec/changes/report-usage/specs/data-export/spec.md
 [dashboard-summary]: ../../openspec/changes/report-usage/specs/dashboard-summary/spec.md
 [import-policy-lists]: ../../openspec/changes/import-policy-lists/specs/import-policy-lists/spec.md
+[rules-for-chosen-departments]: ../../openspec/changes/rules-for-chosen-departments/specs/productivity-rules/spec.md

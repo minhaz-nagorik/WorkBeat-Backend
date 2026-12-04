@@ -62,16 +62,20 @@ const APPROVAL: Record<string, Spec> = {
   'DELETE /v1/sensitive-domains/:id': { resource: 'sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${await rule('sensitive_domains')(x)} as a private site` },
   'POST /v1/productivity-rules': { resource: 'productivity_rule', action: 'create',
-    summary: async (x) => `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${x.body?.department ? ` for the ${x.body.department} department` : ''}` },
-  'PATCH /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'update', target: id,
     summary: async (x) => {
-      const b = x.body ?? {};
-      const what = [b.match_type && `type ${b.match_type}`, b.pattern && `pattern ${b.pattern}`, b.category && `category ${CATEGORY[b.category] ?? b.category}`,
-        b.department !== undefined && (b.department ? `department ${b.department}` : 'the whole company')].filter(Boolean).join(', ');
-      return `Change the productivity rule for ${await rule('productivity_rules')(x)}${what ? ` to ${what}` : ''}`;
+      const ds: string[] = Array.isArray(x.body?.departments) ? x.body.departments : x.body?.department ? [x.body.department] : [];
+      return `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : ''}`.slice(0, 300); // changes.summary ≤ 300
     } },
-  'DELETE /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'delete', target: id,
-    summary: async (x) => `Remove the productivity rule for ${await rule('productivity_rules')(x)}` },
+  'POST /v1/productivity-rules/replace': { resource: 'productivity_rule', action: 'update',
+    summary: async (x) => {
+      const ds: string[] = Array.isArray(x.body?.departments) ? x.body.departments : x.body?.department ? [x.body.department] : [];
+      return `Change the rule for ${x.body?.pattern} to ${CATEGORY[x.body?.category] ?? 'a category'} for ${ds.length ? ds.join(', ') : 'the whole company'}`.slice(0, 300);
+    } },
+  'POST /v1/productivity-rules/delete': { resource: 'productivity_rule', action: 'delete',
+    summary: async (x) => {
+      const { rows } = await x.c.query('SELECT pattern, department FROM productivity_rules WHERE id = ANY($1::uuid[]) ORDER BY department NULLS FIRST', [x.body?.ids ?? []]);
+      return `Remove the productivity rule for ${rows[0]?.pattern ?? 'an app or website'}${rows.some((r) => r.department) ? ` in ${rows.map((r) => r.department ?? 'the whole company').join(', ')}` : ''}`.slice(0, 300);
+    } },
   'POST /v1/team/invitations': { resource: 'invitation', action: 'create',
     summary: async (x) => `Invite ${x.body?.email} as ${await roleName(x, x.body?.role === 'company_admin' ? undefined : x.body?.role_id)}` },
   'POST /v1/team/invitations/:id/resend': { resource: 'invitation', action: 'resend', target: id, summary: async (x) => `Send the invitation to ${await invitee(x)} again` },

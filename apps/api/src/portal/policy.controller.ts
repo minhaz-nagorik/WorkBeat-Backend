@@ -74,6 +74,31 @@ async function checkSensitive(c: Tx, body: unknown) {
   }, taken);
 }
 
+const DEPT = z.string().trim().min(1).max(200);
+const ruleBody = z.object({ match_type: z.enum(['app', 'domain']), pattern: z.string().trim().min(1).max(512), category: z.enum(['productive', 'neutral', 'unproductive']),
+  department: DEPT.nullable().optional(), departments: z.array(DEPT).min(1).max(200).optional() }); // departments: one rule each, all or nothing
+const RULE_IDS = z.array(z.string().uuid()).min(1).max(200);
+
+// One rule per department (none = the whole company). productivity_rules_unique → 409, the transaction writes nothing.
+async function insertRules(c: Tx, u: { company_id: string | null; id: string }, b: z.infer<typeof ruleBody>) {
+  const pattern = b.match_type === 'domain' ? b.pattern.toLowerCase() : b.pattern;
+  if (b.match_type === 'domain' && !isBareHost(pattern)) throw new ApiError(422, 'VALIDATION_FAILED', 'Must be a bare host name', { fields: ['pattern'] });
+  if (b.departments && b.department !== undefined) throw new ApiError(422, 'VALIDATION_FAILED', 'Send department or departments, not both', { fields: ['departments'] });
+  const out = [];
+  for (const d of b.departments ?? [b.department ?? null])
+    out.push((await c.query(
+      `INSERT INTO productivity_rules (company_id, match_type, pattern, category, created_by, department) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${PRULE}`,
+      [u.company_id, b.match_type, pattern, b.category, u.id, d],
+    )).rows[0]);
+  return out;
+}
+
+// Every ID must be one of the company's rules (RLS hides others), else 404 and nothing changes.
+async function deleteRules(c: Tx, ids: string[]) {
+  const n = new Set(ids).size;
+  if ((await c.query('DELETE FROM productivity_rules WHERE id = ANY($1::uuid[])', [ids])).rowCount !== n) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
+}
+
 @Controller('v1')
 export class PolicyController {
   constructor(@Inject(Db) private db: Db) {}
@@ -263,47 +288,34 @@ export class PolicyController {
   async addProductivity(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'policy.edit');
-      const b = parse(z.object({ match_type: z.enum(['app', 'domain']), pattern: z.string().trim().min(1).max(512), category: z.enum(['productive', 'neutral', 'unproductive']),
-        department: z.string().trim().min(1).max(200).nullable().optional() }), raw);
-      const pattern = b.match_type === 'domain' ? b.pattern.toLowerCase() : b.pattern;
-      if (b.match_type === 'domain' && !isBareHost(pattern)) throw new ApiError(422, 'VALIDATION_FAILED', 'Must be a bare host name', { fields: ['pattern'] });
-      const { rows: [r] } = await c.query(
-        `INSERT INTO productivity_rules (company_id, match_type, pattern, category, created_by, department) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${PRULE}`,
-        [u.company_id, b.match_type, pattern, b.category, u.id, b.department ?? null],
-      );
+      const b = parse(ruleBody, raw);
+      const out = await insertRules(c, u, b);
       res.status(201);
-      return { data: r };
+      return { data: b.departments ? out : out[0] };
     });
   }
 
-  @Patch('productivity-rules/:id')
-  async patchProductivity(@Req() req: FastifyRequest, @Param('id') id: string, @Body() raw: unknown) {
+  // group-productivity-rules: a group's rules replaced by the body's, in one transaction (edit, change category).
+  @Post('productivity-rules/replace')
+  @HttpCode(200)
+  async replaceProductivity(@Req() req: FastifyRequest, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'policy.edit');
+      const b = parse(ruleBody.extend({ ids: RULE_IDS }), raw);
+      await deleteRules(c, b.ids);
+      return { data: await insertRules(c, u, b) };
+    });
+  }
+
+  @Post('productivity-rules/delete')
+  @HttpCode(200)
+  async deleteProductivityGroup(@Req() req: FastifyRequest, @Body() raw: unknown) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.edit');
-      // Every field optional, at least one (edit-productivity-rules); the result is checked like POST.
-      const b = parse(z.object({ match_type: z.enum(['app', 'domain']).optional(), pattern: z.string().trim().min(1).max(512).optional(),
-        category: z.enum(['productive', 'neutral', 'unproductive']).optional(), department: z.string().trim().min(1).max(200).nullable().optional() })
-        .refine((o) => Object.keys(o).length > 0, 'Nothing to change'), raw);
-      const { rows: [cur] } = await c.query(`SELECT ${PRULE} FROM productivity_rules WHERE id = $1 FOR UPDATE`, [idOrNone(id)]);
-      if (!cur) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
-      const match = b.match_type ?? cur.match_type;
-      const pattern = match === 'domain' ? (b.pattern ?? cur.pattern).toLowerCase() : (b.pattern ?? cur.pattern);
-      if (match === 'domain' && !isBareHost(pattern)) throw new ApiError(422, 'VALIDATION_FAILED', 'Must be a bare host name', { fields: ['pattern'] });
-      const { rows: [r] } = await c.query( // a duplicate → 23505 → 409
-        `UPDATE productivity_rules SET match_type = $2, pattern = $3, category = $4, department = $5 WHERE id = $1 RETURNING ${PRULE}`,
-        [cur.id, match, pattern, b.category ?? cur.category, b.department === undefined ? cur.department : b.department],
-      );
-      return { data: r };
+      const { ids } = parse(z.object({ ids: RULE_IDS }), raw);
+      await deleteRules(c, ids);
+      return { data: { deleted: new Set(ids).size } };
     });
-  }
-
-  @Delete('productivity-rules/:id')
-  async deleteProductivity(@Req() req: FastifyRequest, @Param('id') id: string, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx(async (c) => {
-      await portalUser(c, req, 'policy.edit');
-      if (!(await c.query('DELETE FROM productivity_rules WHERE id = $1', [idOrNone(id)])).rowCount) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
-    });
-    res.status(204);
   }
 
   @Get('settings/notice')
