@@ -44,7 +44,7 @@ are [backend decisions](../decisions/backend-decisions.md). The schema is
 | **Release** | Sets `released_at`, keeps `key_hash`, frees the seat. Ends the binding. Next call: `401 DEVICE_RELEASED`; the agent uploads with the released key for up to 24 h (accepted 7 days), then wipes and goes dormant; WorkBeat stays installed. The row is final (D38, D45) | "deactivate", "unenroll" |
 | **Binding** | One `devices` row: device ID + company licence + employee. Its employee never changes; a device goes to someone else by release and a new WorkBeat Setup (D48, B20) | "assignment" (there is no reassign), "unassign" |
 | **Reissue** | Staff replace the licence key on the same row; unused tokens deleted; seats unchanged (D43) | "reset seats" |
-| **Archive** | "Remove" an employee: `archived_at` set. Refused while any binding of the employee is not released (D46, 0003) | "delete employee" |
+| **Delete employee** | Releases every binding of the employee not yet released, then deletes the employee and, by cascade, everything recorded about them. The binding rows stay, released, with no employee (`delete-employees`, 0028) | "archive", "remove" (there is no archive or restore) |
 
 ## Policy
 

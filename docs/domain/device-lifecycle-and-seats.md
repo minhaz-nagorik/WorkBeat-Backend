@@ -27,7 +27,7 @@ stateDiagram-v2
 
 | Step | Route and caller | Writes | Seat |
 |---|---|---|---|
-| Validate, step 1 | `POST /v1/license/validate`, `X-License-Key`, no `employee_id` | Nothing. Returns `company_name`, non-archived `employees[]` | Checked, not reserved |
+| Validate, step 1 | `POST /v1/license/validate`, `X-License-Key`, no `employee_id` | Nothing. Returns `company_name`, `employees[]` | Checked, not reserved |
 | Validate, step 2 | Same, with `employee_id`, `os`, `arch` | One `enrollment_tokens` row (hash, employee, 24 h). Returns token, `package_url`, `package_sha256` | Checked, not reserved |
 | Enroll, new binding | `POST /v1/devices/enroll`, `Bearer <token>`; no live binding for the `hardware_id` | New `devices` row for the token's employee, `key_hash`, token `used_at`. `201` with `device_id`, `device_key`, `outcome: new_binding`, `notice_required: true` | Taken by trigger `devices_seat` |
 | Re-enroll, same binding (D2) | Same route; live binding for the token's employee | Same row: new `key_hash`, identity refreshed. `outcome: same_binding`, `notice_required: false`. A previous key that heartbeated in the last 15 min also raises `duplicate_device_id` (D46) | Kept |
@@ -53,8 +53,9 @@ whose key uploaded it.
   enrollment gets `403 SEAT_LIMIT_EXCEEDED` and its token stays unused.
 - **Freed by release or by the uninstaller** at once (there is no deactivate, B35; an uninstall through the uninstaller is a release, B36); the same key can install another device next.
 - **Belong to the company, not the key.** A reissue changes only the key.
-- **Employee required (D47).** Every token, and so every binding, names a non-archived employee.
-  There is no unassigned queue. An employee with a binding that is not released cannot be archived (`409 EMPLOYEE_HAS_DEVICES`, 0003).
+- **Employee required (D47).** Every token, and so every binding, names an employee. There is no unassigned queue.
+  Deleting an employee releases their bindings first and deletes their tokens; the released rows stay with no employee,
+  and their agents get `DEVICE_RELEASED` with `upload_until` = `released_at`: nothing more is accepted (0028).
 
 ### Worked example: reissue at 50/50
 
@@ -76,13 +77,13 @@ whose key uploaded it.
 | validate | `404 LICENSE_NOT_FOUND` | Missing or unknown key, including the key before a reissue |
 | validate | `402 LICENSE_SUSPENDED` / `LICENSE_EXPIRED` | Company suspended / expired, checked right after the key |
 | validate | `403 SEAT_LIMIT_EXCEEDED` | No free seat, at either step |
-| validate step 2 | `404 EMPLOYEE_NOT_FOUND` | `employee_id` archived or of another company |
-| enroll | `404 ENROLLMENT_TOKEN_INVALID` | Unknown token, or deleted by reissue or `/cron/token-expiry` |
+| validate step 2 | `404 EMPLOYEE_NOT_FOUND` | `employee_id` deleted or of another company |
+| enroll | `404 ENROLLMENT_TOKEN_INVALID` | Unknown token, or deleted by reissue, `/cron/token-expiry` or the delete of its employee |
 | enroll | `403 ENROLLMENT_TOKEN_EXHAUSTED` | Token already used, including a concurrent second use |
 | enroll | `403 ENROLLMENT_TOKEN_EXPIRED` | Unused token past 24 h |
 | enroll | `402 LICENSE_SUSPENDED` / `LICENSE_EXPIRED` | Company state, after the token check |
 | enroll | `422 VALIDATION_FAILED` | Body `employee_id` differs from the token's |
-| enroll | `404 EMPLOYEE_NOT_FOUND` | Token's employee archived since validation |
+| enroll | `404 EMPLOYEE_NOT_FOUND` | Token's employee deleted while the enroll ran (a delete that finished first removed the token: `ENROLLMENT_TOKEN_INVALID`) |
 | enroll | `403 SEAT_LIMIT_EXCEEDED` | Trigger refused the seat (new row) |
 | enroll | `409 DEVICE_ASSIGNED` | The `hardware_id` has a live binding for another employee; release it first (D48) |
 | agent routes | `401 DEVICE_REVOKED` | Missing, unknown or replaced (re-enrolled) key |
