@@ -28,7 +28,8 @@ function validRule(type: 'domain' | 'url', pattern: string) {
   const ok = type === 'domain' ? isBareHost(pattern) : URL_FILTER.test(pattern) && pattern.length <= 2048;
   if (!ok) throw new ApiError(422, 'VALIDATION_FAILED', `Invalid ${type} pattern`, { fields: ['pattern'] });
 }
-const RULE = 'id, type, pattern, reason, created_at';
+// department NULL = the whole company (department-block-rules).
+const RULE = 'id, type, pattern, reason, department, created_at';
 // department NULL = the whole company (department-productivity-rules).
 const PRULE = 'id, match_type, pattern, category, department';
 
@@ -51,15 +52,31 @@ async function checkProductivity(c: Tx, body: unknown) {
   }, taken);
 }
 
-async function checkBlock(c: Tx, body: unknown) { // whole websites only, as the single add (A20)
-  const taken = await keys(c, "SELECT lower(pattern) AS k FROM block_rules WHERE company_id = app_company_id() AND type = 'domain'");
-  return checkLines(importLines(body, 'website'), ([raw = '', reason = '']) => {
+// Whole websites only, as the single add (A20). department-block-rules: an optional department; one site is
+// company-wide or per department, never both (scope_mixed); a department nobody has is only a warning.
+async function checkBlock(c: Tx, body: unknown) {
+  const { rows: existing } = await c.query(
+    "SELECT lower(pattern) AS pattern, lower(btrim(coalesce(department, ''))) AS dept FROM block_rules WHERE company_id = app_company_id() AND type = 'domain'");
+  const taken = new Set(existing.map((r) => `${r.dept}|${r.pattern}`));
+  const csv = importLines(body, 'website');
+  const deptOf = (cells: string[]) => (cells[2] ?? '').toLowerCase();
+  // Per site: does it have a company line or rule ('') and a department line or rule ('d')?
+  const scopes = new Map<string, Set<string>>();
+  const note = (pattern: string, dept: string) => scopes.set(pattern, (scopes.get(pattern) ?? new Set()).add(dept ? 'd' : ''));
+  existing.forEach((r) => note(r.pattern, r.dept));
+  csv.forEach((l) => note((l[0] ?? '').toLowerCase(), deptOf(l)));
+  const checked = checkLines(csv, ([raw = '', reason = '', dept = '']) => {
     const pattern = raw.toLowerCase(), reasons: string[] = [];
     if (!pattern) reasons.push('pattern_required');
     else if (!isBareHost(pattern)) reasons.push('pattern_invalid');
+    else if (scopes.get(pattern)!.size > 1) reasons.push('scope_mixed');
     if (reason.length > 500) reasons.push('reason_too_long');
-    return { row: { type: 'domain', pattern, reason: reason || null }, key: pattern, reasons };
+    if (dept.length > 200) reasons.push('department_invalid');
+    return { row: { type: 'domain', pattern, reason: reason || null, department: dept || null }, key: `${dept.toLowerCase()}|${pattern}`, reasons };
   }, taken);
+  const known = await keys(c, "SELECT DISTINCT lower(btrim(department)) AS k FROM employees WHERE company_id = app_company_id() AND department IS NOT NULL");
+  const warnings = csv.flatMap((l, i) => (deptOf(l) && !known.has(deptOf(l)) ? [{ line: i + 1, reasons: ['department_unknown'] }] : []));
+  return { ...checked, warnings };
 }
 
 async function checkSensitive(c: Tx, body: unknown) {
@@ -78,6 +95,30 @@ const DEPT = z.string().trim().min(1).max(200);
 const ruleBody = z.object({ match_type: z.enum(['app', 'domain']), pattern: z.string().trim().min(1).max(512), category: z.enum(['productive', 'neutral', 'unproductive']),
   department: DEPT.nullable().optional(), departments: z.array(DEPT).min(1).max(200).optional() }); // departments: one rule each, all or nothing
 const RULE_IDS = z.array(z.string().uuid()).min(1).max(200);
+const blockBody = z.object({ type: z.enum(['domain', 'url', 'regex']), pattern: z.string().trim().min(1).max(2048), reason: z.string().max(500).nullish(),
+  departments: z.array(DEPT).min(1).max(200).optional() }); // none = the whole company; one rule per department
+
+// department-block-rules: one rule per compiled pattern and department, all or nothing. block_rules_unique and the
+// one-scope trigger (0029) → 409, and the transaction writes nothing.
+async function insertBlockRules(c: Tx, u: { company_id: string | null; id: string }, b: z.infer<typeof blockBody>) {
+  let rules: { type: 'domain' | 'url'; pattern: string }[];
+  if (b.type === 'regex') {
+    const urls = compileRegex(b.pattern);
+    if (!urls) throw new ApiError(422, 'VALIDATION_FAILED', 'Regex cannot be turned into URL rules', { fields: ['pattern'] });
+    rules = urls.map((p) => ({ type: 'url', pattern: p }));
+  } else rules = [{ type: b.type, pattern: b.type === 'domain' ? b.pattern.toLowerCase() : b.pattern }];
+  rules.forEach((r) => validRule(r.type, r.pattern));
+  const out = [];
+  for (const r of rules)
+    for (const d of b.departments ?? [null])
+      out.push((await c.query(`INSERT INTO block_rules (company_id, type, pattern, reason, created_by, department) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${RULE}`,
+        [u.company_id, r.type, r.pattern, b.reason ?? null, u.id, d])).rows[0]);
+  return out;
+}
+
+async function deleteBlockRules(c: Tx, ids: string[]) {
+  if ((await c.query('DELETE FROM block_rules WHERE id = ANY($1::uuid[])', [ids])).rowCount !== new Set(ids).size) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
+}
 
 // One rule per department (none = the whole company). productivity_rules_unique → 409, the transaction writes nothing.
 async function insertRules(c: Tx, u: { company_id: string | null; id: string }, b: z.infer<typeof ruleBody>) {
@@ -136,8 +177,8 @@ export class PolicyController {
   async checkBlockImport(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.edit');
-      const { rows, invalid } = await checkBlock(c, req.body);
-      return { data: { rows: rows.length, invalid } };
+      const { rows, invalid, warnings } = await checkBlock(c, req.body);
+      return { data: { rows: rows.length, invalid, warnings } };
     });
   }
 
@@ -147,9 +188,9 @@ export class PolicyController {
       const u = await portalUser(c, req, 'policy.edit');
       const { rows, invalid } = await checkBlock(c, req.body);
       refuse(invalid);
-      await c.query( // block_rules_unique → 409
-        `INSERT INTO block_rules (company_id, type, pattern, reason, created_by)
-         SELECT $1, x.type, x.pattern, x.reason, $3 FROM jsonb_to_recordset($2) AS x(type text, pattern text, reason text)`,
+      await c.query( // block_rules_unique, one-scope trigger → 409
+        `INSERT INTO block_rules (company_id, type, pattern, reason, department, created_by)
+         SELECT $1, x.type, x.pattern, x.reason, x.department, $3 FROM jsonb_to_recordset($2) AS x(type text, pattern text, reason text, department text)`,
         [u.company_id, JSON.stringify(rows), u.id],
       );
       res.status(201);
@@ -186,7 +227,7 @@ export class PolicyController {
   async blockRules(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'policy.view');
-      return { data: (await c.query(`SELECT r.id, r.type, r.pattern, r.reason, r.created_at, u.name AS created_by_name
+      return { data: (await c.query(`SELECT r.id, r.type, r.pattern, r.reason, r.department, r.created_at, u.name AS created_by_name
         FROM block_rules r LEFT JOIN users u ON u.id = r.created_by WHERE r.company_id = app_company_id() ORDER BY r.created_at, r.id`)).rows };
     });
   }
@@ -195,20 +236,33 @@ export class PolicyController {
   async addBlockRule(@Req() req: FastifyRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'policy.edit');
-      const b = parse(z.object({ type: z.enum(['domain', 'url', 'regex']), pattern: z.string().trim().min(1).max(2048), reason: z.string().max(500).nullish() }), raw);
-      let rules: { type: 'domain' | 'url'; pattern: string }[];
-      if (b.type === 'regex') {
-        const urls = compileRegex(b.pattern);
-        if (!urls) throw new ApiError(422, 'VALIDATION_FAILED', 'Regex cannot be turned into URL rules', { fields: ['pattern'] });
-        rules = urls.map((p) => ({ type: 'url', pattern: p }));
-      } else rules = [{ type: b.type, pattern: b.type === 'domain' ? b.pattern.toLowerCase() : b.pattern }];
-      rules.forEach((r) => validRule(r.type, r.pattern));
-      const out = [];
-      for (const r of rules) // block_rules_unique → 409
-        out.push((await c.query(`INSERT INTO block_rules (company_id, type, pattern, reason, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING ${RULE}`,
-          [u.company_id, r.type, r.pattern, b.reason ?? null, u.id])).rows[0]);
+      const b = parse(blockBody, raw);
+      const out = await insertBlockRules(c, u, b);
       res.status(201);
-      return { data: b.type === 'regex' ? out : out[0] };
+      return { data: b.type === 'regex' || b.departments ? out : out[0] };
+    });
+  }
+
+  // department-block-rules: a site's rules replaced by the body's, in one transaction (edit, change departments).
+  @Post('block-rules/replace')
+  @HttpCode(200)
+  async replaceBlockRules(@Req() req: FastifyRequest, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'policy.edit');
+      const b = parse(blockBody.extend({ ids: RULE_IDS }), raw);
+      await deleteBlockRules(c, b.ids);
+      return { data: await insertBlockRules(c, u, b) };
+    });
+  }
+
+  @Post('block-rules/delete')
+  @HttpCode(200)
+  async deleteBlockGroup(@Req() req: FastifyRequest, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.edit');
+      const { ids } = parse(z.object({ ids: RULE_IDS }), raw);
+      await deleteBlockRules(c, ids);
+      return { data: { deleted: new Set(ids).size } };
     });
   }
 

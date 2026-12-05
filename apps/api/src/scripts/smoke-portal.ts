@@ -527,6 +527,48 @@ async function main() {
   const dk = { 'x-device-key': dev.device_key };
   expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0', permissions: { accessibility: 'granted', screen_recording: 'pending' } }, dk), 200);
 
+  // department-block-rules: a device gets the company's blocks plus its employee's department's; one scope per site
+  const salesSite = `sales-${run}.example`, allSite = `all-${run}.example`, salesDept = `Sales${run}`;
+  const deptRules = expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: salesSite, departments: [salesDept, `Support${run}`] }), 201);
+  assert.deepEqual(deptRules.map((r: any) => r.department), [salesDept, `Support${run}`]);
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: salesSite.toUpperCase() }), 409, 'CONFLICT'); // already blocked for departments
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: `x-${salesSite}`, departments: ['Ab', ' ab '] }), 409, 'CONFLICT');
+  assert.ok(!expect(await call('GET', '/v1/block-rules', admin), 200).some((r: any) => r.pattern === `x-${salesSite}`), 'nothing added');
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: `x-${salesSite}`, departments: [] }), 422);
+  const allRule = expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: allSite }), 201);
+  assert.equal(allRule.department, null);
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: allSite, departments: [salesDept] }), 409, 'CONFLICT'); // already blocked for the company
+  const policy = async () => expect(await call('GET', '/v1/agents/policy', undefined, undefined, dk), 200);
+  const has = (p: any, site: string) => p.block_rules.some((r: any) => r.pattern === site);
+  let pol = await policy();
+  assert.ok(has(pol, allSite) && !has(pol, salesSite), 'no department: company blocks only');
+  assert.ok(pol.block_rules.every((r: any) => !('department' in r)), 'department never sent to agents');
+  const v0 = BigInt(pol.policy_version);
+  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: ` ${salesDept.toLowerCase()} ` }), 200);
+  pol = await policy();
+  assert.ok(BigInt(pol.policy_version) > v0, 'moving department raises the version');
+  assert.ok(has(pol, allSite) && has(pol, salesSite), 'Sales gets its own blocks too, case and spaces ignored');
+  // a site's rules replaced and deleted as a group; old IDs then 404
+  const wide = expect(await call('POST', '/v1/block-rules/replace', admin, { ids: deptRules.map((r: any) => r.id), type: 'domain', pattern: salesSite, reason: 'Social' }), 200);
+  assert.deepEqual(wide.map((r: any) => [r.department, r.reason]), [[null, 'Social']]);
+  expect(await call('POST', '/v1/block-rules/replace', admin, { ids: deptRules.map((r: any) => r.id), type: 'domain', pattern: salesSite }), 404);
+  expect(await call('POST', '/v1/block-rules/delete', mgr.token, { ids: [wide[0].id] }), 403);
+  assert.equal(expect(await call('POST', '/v1/block-rules/delete', admin, { ids: [wide[0].id, allRule.id] }), 200).deleted, 2);
+  expect(await call('POST', '/v1/block-rules/delete', admin, { ids: [allRule.id] }), 404);
+  // CSV: a department column; mixed scopes refused; a department nobody has is only a warning
+  const impSite = `imp-${run}.example`, csvh = { 'content-type': 'text/csv' };
+  const mixed = expect(await call('POST', '/v1/block-rules/import/check', admin, `website,reason,department\n${impSite},,Nobody${run}\n${impSite},,\n`, csvh), 200);
+  assert.deepEqual(mixed.invalid.map((x: any) => [x.line, x.reasons]), [[1, ['scope_mixed']], [2, ['scope_mixed']]]);
+  assert.deepEqual(mixed.warnings, [{ line: 1, reasons: ['department_unknown'] }]);
+  const good = `website,reason,department\n${impSite},Social,${salesDept}\n`;
+  assert.deepEqual(expect(await call('POST', '/v1/block-rules/import/check', admin, good, csvh), 200).warnings, []);
+  assert.equal(expect(await call('POST', '/v1/block-rules/import', admin, good, csvh), 201).created, 1);
+  const imported = expect(await call('GET', '/v1/block-rules', admin), 200).filter((r: any) => r.pattern === impSite);
+  assert.deepEqual(imported.map((r: any) => r.department), [salesDept]);
+  expect(await call('POST', '/v1/block-rules/delete', admin, { ids: imported.map((r: any) => r.id) }), 200);
+  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: null }), 200);
+  ok('department block rules: add, one scope per site, policy per department, version on move, replace, delete, CSV');
+
   // company pause (B38): every device of the company gets it, in the policy and the heartbeat
   const cFrom = new Date(Date.now() + 3 * 86400_000), cTo = new Date(Date.now() + 4 * 86400_000);
   const cp = expect(await call('POST', '/v1/company/pauses', admin, { starts_at: cFrom.toISOString(), ends_at: cTo.toISOString(), reason: 'public_holiday' }), 201);

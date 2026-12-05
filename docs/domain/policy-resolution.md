@@ -18,7 +18,7 @@ company gets `402`.
 | Field | Source | Notes |
 |---|---|---|
 | `policy_version` | `greatest(companies, employee_monitoring_settings, devices).policy_version` | B5, below |
-| `block_rules[]` | `block_rules` of the company: `id`, `type`, `pattern`, `reason` | `domain` or `url` only (D39) |
+| `block_rules[]` | `block_rules` of the company with no department, plus those whose department equals the employee's (case and surrounding spaces ignored): `id`, `type`, `pattern`, `reason` | `domain` or `url` only (D39); `department-block-rules` |
 | `sensitive_domains[]` | `sensitive_domains.pattern` of the company | Defaults seeded at signup (D4) |
 | `screenshot_interval_seconds` | `employee_monitoring_settings` of the device's employee | 0, 600, 1800, 3600; 0 when the tier is `off` (B11) |
 | `idle_threshold_seconds` | `companies` | 60–3600 (D15) |
@@ -72,7 +72,7 @@ value, so the greatest of the three can never go down.
 | Column | Bumped by |
 |---|---|
 | `companies.policy_version` | Trigger on `notice_text`, `notice_version`, `idle_threshold_seconds`, `min_agent_version`, `uninstall_token_hash`; any insert, update or delete of `block_rules` or `sensitive_domains`; publish or withdraw of an `agent` release (every company) |
-| `employee_monitoring_settings.policy_version` | Every update of the row: settings `PUT`, tier clamp, and any pause insert, update or delete |
+| `employee_monitoring_settings.policy_version` | Every update of the row: settings `PUT`, tier clamp, any pause insert, update or delete, and a change of the employee's department (0029) |
 | `devices.policy_version` | Taken at insert; never bumped, since a binding's employee never changes (0003 drops `devices_policy_bump`) |
 
 ### Worked example: a settings change

@@ -722,7 +722,7 @@ Block rules, sensitive domains and the notice reach devices through `GET /v1/age
 Roles: company_admin, it_admin, manager · Spec: [`block-rules`][block-rules]
 The website block list.
 Request: none.
-Response `200`: array of `{ id: uuid, type: enum(domain|url), pattern: string, reason: string|null, created_at: ISO-8601 datetime }`.
+Response `200`: array of `{ id: uuid, type: enum(domain|url), pattern: string, reason: string|null, department: string|null, created_at: ISO-8601 datetime, created_by_name: string|null }`; `department` null = the whole company.
 Errors: none route-specific.
 
 ### `POST /v1/block-rules`
@@ -735,25 +735,42 @@ Request:
 | type | enum(domain\|url\|regex) | yes | `regex` is compiled to `url` rules, never stored |
 | pattern | string | yes | `domain`: bare host name, stored lower case. `url`: Chrome URLBlocklist filter. `regex`: anchored literal host (optional `(www\.)?` or alternation of literal hosts) + literal path prefix + optional `.*` |
 | reason | string | no | |
+| departments | array<string> | no | 1–200 departments, each 1–200 characters after trimming; one rule each, all or nothing. Omitted = the whole company ([`department-block-rules`][department-block-rules]) |
 
-Response `201`: the rule; for `regex`, the created `url` rules (array).
+Response `201`: the rule; for `regex` or `departments`, the created rules (array).
 Errors:
 
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | manager |
-| 409 | `CONFLICT` | duplicate `(type, lower(pattern))` |
-| 422 | `VALIDATION_FAILED` | invalid pattern for its type; regex that cannot be compiled |
+| 409 | `CONFLICT` | duplicate `(department, type, lower(pattern))`, department compared ignoring case and surrounding spaces; the site is already blocked in the other scope (whole company versus departments); nothing is added |
+| 422 | `VALIDATION_FAILED` | invalid pattern for its type; regex that cannot be compiled; `departments` empty or holding a blank name |
 
-Notes: sets `created_by`; raises `companies.policy_version`.
+Notes: sets `created_by`; raises `companies.policy_version`. A device receives the company rules plus those of its employee's department (`agent-policy`).
+
+### `POST /v1/block-rules/replace`
+Roles: company_admin, it_admin · Spec: [`department-block-rules`][department-block-rules]
+Replace one site's rules, such as its rules for several departments, with new ones. The console's Edit.
+Request: `ids` array<uuid> (1–200, the rules to replace) plus the `POST /v1/block-rules` body.
+Response `200`: the new rules (array). `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing changes); `409 CONFLICT` (a new rule duplicates or mixes scope with a rule outside `ids`; nothing changes); `422 VALIDATION_FAILED`.
+Notes: one transaction: the old rules are deleted, then the new ones added, with new IDs. Raises `companies.policy_version`.
+
+### `POST /v1/block-rules/delete`
+Roles: company_admin, it_admin · Spec: [`department-block-rules`][department-block-rules]
+Delete a group of block rules.
+Request: `ids` array<uuid>, 1–200.
+Response `200`: `deleted` int. `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing is deleted); `422 VALIDATION_FAILED`.
+Notes: raises `companies.policy_version`.
 
 ### `PATCH /v1/block-rules/:id`
 Roles: company_admin, it_admin · Spec: [`block-rules`][block-rules]
 Edit a block rule.
 Request: `pattern` string, `reason` string; both optional.
-Response `200`: the rule `{ id, type, pattern, reason, created_at }`.
+Response `200`: the rule `{ id, type, pattern, reason, department, created_at }`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT`; `422 VALIDATION_FAILED`.
-Notes: raises `companies.policy_version`.
+Notes: raises `companies.policy_version`. To be removed once the console uses `POST /v1/block-rules/replace` ([`department-block-rules`][department-block-rules]).
 
 ### `DELETE /v1/block-rules/:id`
 Roles: company_admin, it_admin · Spec: [`block-rules`][block-rules]
@@ -761,7 +778,7 @@ Remove a block rule.
 Request: none.
 Response `204`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`.
-Notes: raises `companies.policy_version`.
+Notes: raises `companies.policy_version`. To be removed once the console uses `POST /v1/block-rules/delete`.
 
 ### `GET /v1/sensitive-domains`
 Roles: company_admin, manager · Spec: [`sensitive-domains`][sensitive-domains]
@@ -834,7 +851,7 @@ Request: the raw file as the body with `Content-Type: text/csv`, UTF-8, at most 
 | route | columns | header spotted by |
 |---|---|---|
 | productivity-rules | `type` (`app` or `website`), app or website, `count as`, department (optional) | first cell `type` |
-| block-rules | website (whole websites only, A20), reason (optional) | first cell `website` |
+| block-rules | website (whole websites only, A20), reason (optional), department (optional). `/check` also answers `warnings` array<{ `line`, `reasons` }>: `department_unknown` when no employee has the department; it does not stop the import. One site's lines and rules must all name departments or none, else `scope_mixed` | first cell `website` |
 | sensitive-domains | website | first cell `website` |
 
 Response `201`: `created` int.
@@ -1157,6 +1174,7 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [device-lifecycle]: ../../openspec/changes/enroll-devices/specs/device-lifecycle/spec.md
 [agent-policy]: ../../openspec/changes/serve-agent-policy/specs/agent-policy/spec.md
 [block-rules]: ../../openspec/changes/serve-agent-policy/specs/block-rules/spec.md
+[department-block-rules]: ../../openspec/changes/department-block-rules/proposal.md
 [sensitive-domains]: ../../openspec/changes/serve-agent-policy/specs/sensitive-domains/spec.md
 [productivity-rules]: ../../openspec/changes/serve-agent-policy/specs/productivity-rules/spec.md
 [department-productivity-rules]: ../../openspec/changes/department-productivity-rules/specs/productivity-rules/spec.md

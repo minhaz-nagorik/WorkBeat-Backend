@@ -23,6 +23,8 @@ const person = (x: Ctx) => one(x.c, 'SELECT name FROM users WHERE id = $1', x.pa
 const roleName = async (x: Ctx, roleId: string | undefined) =>
   roleId ? (await one(x.c, 'SELECT name FROM roles WHERE id = $1', roleId)).name ?? 'a role' : 'Company Admin';
 const invitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $1', x.params.id).then((r) => r.email ?? 'someone');
+// department-block-rules: " for the Sales, Support departments", or `none` when no department is named.
+const forDepts = (ds: unknown, none: string) => (Array.isArray(ds) && ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : none);
 const CATEGORY: Record<string, string> = { productive: 'productive', neutral: 'neutral', unproductive: 'unproductive' };
 
 // Keyed by `${method} ${route}`; only these routes become changes.
@@ -55,7 +57,14 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/devices/:id/release': { resource: 'device', action: 'release', target: id, summary: async (x) => `Release computer ${await host(x)}` },
   'POST /v1/alerts/:id/resolve': { resource: 'alert', action: 'resolve', target: id,
     summary: async (x) => `Mark an alert on ${(await one(x.c, 'SELECT hostname FROM tamper_events WHERE id = $1', x.params.id)).hostname ?? 'a computer'} as resolved` },
-  'POST /v1/block-rules': { resource: 'block_rule', action: 'create', summary: async (x) => `Block ${x.body?.type === 'domain' ? 'website ' : ''}${x.body?.pattern}` },
+  'POST /v1/block-rules': { resource: 'block_rule', action: 'create',
+    summary: async (x) => `Block ${x.body?.type === 'domain' ? 'website ' : ''}${x.body?.pattern}${forDepts(x.body?.departments, '')}`.slice(0, 300) },
+  'POST /v1/block-rules/replace': { resource: 'block_rule', action: 'update',
+    summary: async (x) => `Change the block of ${x.body?.pattern}${forDepts(x.body?.departments, ' for the whole company')}`.slice(0, 300) },
+  'POST /v1/block-rules/delete': { resource: 'block_rule', action: 'delete', summary: async (x) => {
+    const { rows } = await x.c.query('SELECT pattern, department FROM block_rules WHERE id = ANY($1::uuid[]) ORDER BY department NULLS FIRST', [x.body?.ids ?? []]);
+    return `Unblock ${rows[0]?.pattern ?? 'a website'}${forDepts(rows.map((r) => r.department).filter(Boolean), '')}`.slice(0, 300);
+  } },
   'PATCH /v1/block-rules/:id': { resource: 'block_rule', action: 'update', target: id, summary: async (x) => `Change the block of ${await rule('block_rules')(x)}` },
   'DELETE /v1/block-rules/:id': { resource: 'block_rule', action: 'delete', target: id, summary: async (x) => `Unblock ${await rule('block_rules')(x)}` },
   'POST /v1/sensitive-domains': { resource: 'sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a private site` },
