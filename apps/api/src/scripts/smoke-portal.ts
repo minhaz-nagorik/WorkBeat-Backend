@@ -471,7 +471,30 @@ async function main() {
   expect(await call('GET', '/v1/sensitive-domains', it.token), 200);
   expect(await call('DELETE', `/v1/sensitive-domains/${sd.id}`, admin), 204);
   expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Code${run}`, category: 'productive' }), 201);
-  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'domain', pattern: `fun-${run}.example`, category: 'unproductive' }), 201);
+  const fun = expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'domain', pattern: `fun-${run}.example`, category: 'unproductive' }), 201);
+  // rules-for-chosen-departments: one rule per department in one request, all or nothing
+  const multi = expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: ['Eng', 'Ops'] }), 201);
+  assert.deepEqual(multi.map((r: any) => r.department), ['Eng', 'Ops']);
+  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: ['Qa', 'eng'] }), 409);
+  assert.equal(expect(await call('GET', '/v1/productivity-rules', admin), 200).filter((r: any) => r.pattern === `Multi${run}`).length, 2); // Qa not added
+  expect(await call('POST', '/v1/productivity-rules', admin, { match_type: 'app', pattern: `Multi${run}`, category: 'productive', departments: [] }), 422);
+  // a group's rules replaced in one request; old IDs then 404; the group deleted in one request
+  const grp = expect(await call('POST', '/v1/productivity-rules/replace', admin, { ids: multi.map((r: any) => r.id), match_type: 'app', pattern: `Multi${run}`, category: 'neutral', departments: ['Eng', 'Qa'] }), 200);
+  assert.deepEqual(grp.map((r: any) => [r.department, r.category]), [['Eng', 'neutral'], ['Qa', 'neutral']]);
+  expect(await call('POST', '/v1/productivity-rules/replace', admin, { ids: multi.map((r: any) => r.id), match_type: 'app', pattern: `Multi${run}`, category: 'neutral' }), 404);
+  expect(await call('POST', '/v1/productivity-rules/delete', admin, { ids: grp.map((r: any) => r.id) }), 200);
+  expect(await call('POST', '/v1/productivity-rules/delete', admin, { ids: grp.map((r: any) => r.id) }), 404);
+  // edit through replace (rules-for-chosen-departments): every field editable, checked like POST; new IDs each time
+  const rp = (ids: string[], body: object) => call('POST', '/v1/productivity-rules/replace', admin, { ids, ...body });
+  const [ed] = expect(await rp([fun.id], { match_type: 'domain', pattern: `Play-${run}.example`, category: 'unproductive', departments: ['Marketing'] }), 200);
+  assert.deepEqual([ed.pattern, ed.department, ed.category, ed.match_type], [`play-${run}.example`, 'Marketing', 'unproductive', 'domain']);
+  const [co] = expect(await rp([ed.id], { match_type: 'domain', pattern: `play-${run}.example`, category: 'unproductive', department: null }), 200);
+  assert.equal(co.department, null);
+  const [ap] = expect(await rp([co.id], { match_type: 'app', pattern: `Play${run}`, category: 'unproductive' }), 200);
+  expect(await rp([ap.id], { match_type: 'domain', pattern: `Play${run}`, category: 'unproductive' }), 422); // app name is no host
+  expect(await rp([ap.id], { match_type: 'app', pattern: `code${run}`, category: 'productive' }), 409); // duplicates the Code rule, case ignored
+  expect(await rp([ap.id], {}), 422);
+  expect(await call('PATCH', `/v1/productivity-rules/${ap.id}`, admin, { category: 'neutral' }), 404); // the single-rule routes are gone
   const n0 = expect(await call('GET', '/v1/settings/notice', admin), 200);
   expect(await call('PUT', '/v1/settings/notice', admin, { notice_text: n0.notice_text + ` (${run})` }), 403, 'FORBIDDEN');
   assert.equal(expect(await call('GET', '/v1/settings/notice', admin), 200).notice_version, n0.notice_version);
@@ -503,6 +526,48 @@ async function main() {
   const dev = expect(await call('POST', '/v1/devices/enroll', tok, { hostname: `mac-${run}`, os: 'macos', os_version: '15.1', arch: 'arm64', hardware_id: `hw-${run}`, agent_version: '1.0.0' }), 201);
   const dk = { 'x-device-key': dev.device_key };
   expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0', permissions: { accessibility: 'granted', screen_recording: 'pending' } }, dk), 200);
+
+  // department-block-rules: a device gets the company's blocks plus its employee's department's; one scope per site
+  const salesSite = `sales-${run}.example`, allSite = `all-${run}.example`, salesDept = `Sales${run}`;
+  const deptRules = expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: salesSite, departments: [salesDept, `Support${run}`] }), 201);
+  assert.deepEqual(deptRules.map((r: any) => r.department), [salesDept, `Support${run}`]);
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: salesSite.toUpperCase() }), 409, 'CONFLICT'); // already blocked for departments
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: `x-${salesSite}`, departments: ['Ab', ' ab '] }), 409, 'CONFLICT');
+  assert.ok(!expect(await call('GET', '/v1/block-rules', admin), 200).some((r: any) => r.pattern === `x-${salesSite}`), 'nothing added');
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: `x-${salesSite}`, departments: [] }), 422);
+  const allRule = expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: allSite }), 201);
+  assert.equal(allRule.department, null);
+  expect(await call('POST', '/v1/block-rules', admin, { type: 'domain', pattern: allSite, departments: [salesDept] }), 409, 'CONFLICT'); // already blocked for the company
+  const policy = async () => expect(await call('GET', '/v1/agents/policy', undefined, undefined, dk), 200);
+  const has = (p: any, site: string) => p.block_rules.some((r: any) => r.pattern === site);
+  let pol = await policy();
+  assert.ok(has(pol, allSite) && !has(pol, salesSite), 'no department: company blocks only');
+  assert.ok(pol.block_rules.every((r: any) => !('department' in r)), 'department never sent to agents');
+  const v0 = BigInt(pol.policy_version);
+  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: ` ${salesDept.toLowerCase()} ` }), 200);
+  pol = await policy();
+  assert.ok(BigInt(pol.policy_version) > v0, 'moving department raises the version');
+  assert.ok(has(pol, allSite) && has(pol, salesSite), 'Sales gets its own blocks too, case and spaces ignored');
+  // a site's rules replaced and deleted as a group; old IDs then 404
+  const wide = expect(await call('POST', '/v1/block-rules/replace', admin, { ids: deptRules.map((r: any) => r.id), type: 'domain', pattern: salesSite, reason: 'Social' }), 200);
+  assert.deepEqual(wide.map((r: any) => [r.department, r.reason]), [[null, 'Social']]);
+  expect(await call('POST', '/v1/block-rules/replace', admin, { ids: deptRules.map((r: any) => r.id), type: 'domain', pattern: salesSite }), 404);
+  expect(await call('POST', '/v1/block-rules/delete', mgr.token, { ids: [wide[0].id] }), 403);
+  assert.equal(expect(await call('POST', '/v1/block-rules/delete', admin, { ids: [wide[0].id, allRule.id] }), 200).deleted, 2);
+  expect(await call('POST', '/v1/block-rules/delete', admin, { ids: [allRule.id] }), 404);
+  // CSV: a department column; mixed scopes refused; a department nobody has is only a warning
+  const impSite = `imp-${run}.example`, csvh = { 'content-type': 'text/csv' };
+  const mixed = expect(await call('POST', '/v1/block-rules/import/check', admin, `website,reason,department\n${impSite},,Nobody${run}\n${impSite},,\n`, csvh), 200);
+  assert.deepEqual(mixed.invalid.map((x: any) => [x.line, x.reasons]), [[1, ['scope_mixed']], [2, ['scope_mixed']]]);
+  assert.deepEqual(mixed.warnings, [{ line: 1, reasons: ['department_unknown'] }]);
+  const good = `website,reason,department\n${impSite},Social,${salesDept}\n`;
+  assert.deepEqual(expect(await call('POST', '/v1/block-rules/import/check', admin, good, csvh), 200).warnings, []);
+  assert.equal(expect(await call('POST', '/v1/block-rules/import', admin, good, csvh), 201).created, 1);
+  const imported = expect(await call('GET', '/v1/block-rules', admin), 200).filter((r: any) => r.pattern === impSite);
+  assert.deepEqual(imported.map((r: any) => r.department), [salesDept]);
+  expect(await call('POST', '/v1/block-rules/delete', admin, { ids: imported.map((r: any) => r.id) }), 200);
+  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: null }), 200);
+  ok('department block rules: add, one scope per site, policy per department, version on move, replace, delete, CSV');
 
   // company pause (B38): every device of the company gets it, in the policy and the heartbeat
   const cFrom = new Date(Date.now() + 3 * 86400_000), cTo = new Date(Date.now() + 4 * 86400_000);
@@ -667,7 +732,6 @@ async function main() {
     ok('usage summaries: cron secret, same reports before and after, late batch, timezone change');
   } else console.log('skip usage summaries: CRON_SECRET not set');
 
-  expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 409, 'EMPLOYEE_HAS_DEVICES');
   expect(await call('POST', `/v1/devices/${dev.device_id}/release`, mgr.token), 403);
   const askRelease = expect(await call('POST', `/v1/devices/${dev.device_id}/release`, it.token), 202).change;
   assert.match(askRelease.summary, /^Release computer \S+/);
@@ -684,28 +748,37 @@ async function main() {
   assert.ok(expect(await call('GET', '/v1/devices?status=uninstalled', it.token), 200).some((x: any) => x.id === dev.device_id));
   expect(await call('POST', '/v1/agents/uninstall', undefined, undefined, dk), 401, 'DEVICE_REVOKED');
   expect(await call('POST', `/v1/devices/${dev.device_id}/release`, it.token), 409, 'CONFLICT');
-  expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 204);
-  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { name: 'x' }), 409);
-  ok('release frees the employee; uninstall after release; archive; archived is read-only');
+  ok('release frees the employee; uninstall after release');
 
-  // restore (D46): a returning employee is restored, not created again
-  const adaMail = `ada-${run}@example.test`;
-  const reImp = await call('POST', '/v1/employees/import', admin, `Ada back,${adaMail.toUpperCase()},,\n`, { 'content-type': 'text/csv' });
-  expect(reImp, 422); assert.deepEqual(reImp.json.lines, [1]); assert.equal(reImp.json.archived[0].employee_id, ada.id);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, it.token), 403);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, mgr.token), 403);
-  const ada2 = expect(await call('POST', '/v1/employees', admin, { name: 'Ada two', email: adaMail }), 201); // the email is free while archived
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 409, 'CONFLICT');
-  assert.ok(expect(await call('GET', `/v1/employees/${ada.id}`, admin), 200).archived_at);
-  expect(await call('DELETE', `/v1/employees/${ada2.id}`, admin), 204);
-  const back = expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 200);
-  assert.equal(back.id, ada.id); assert.equal(back.archived_at, null); assert.equal(back.presence, 'no_device');
-  expect(await call('PATCH', `/v1/employees/${ada.id}`, admin, { department: 'Back' }), 200);
-  assert.equal(expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin), 200).archived_at, null); // not archived: unchanged
-  expect(await call('DELETE', `/v1/employees/${ada.id}`, admin), 204);
-  expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin, { email: 'nope' }), 422);
-  assert.equal(expect(await call('POST', `/v1/employees/${ada.id}/restore`, admin, { email: `ada.new-${run}@example.test` }), 200).email, `ada.new-${run}@example.test`);
-  ok('restore: same id, email clash 409, new email, roles, import refuses archived email');
+  // delete-employees: a live device is released with the delete; the agent gets DEVICE_RELEASED with no upload window
+  const bo = expect(await call('POST', '/v1/employees', admin, { name: 'Bo', email: `bo-${run}@example.test` }), 201);
+  const boTok = expect(await call('POST', '/v1/license/validate', undefined, { employee_id: bo.id }, { 'x-license-key': key }), 200).enrollment_token;
+  const boDev = expect(await call('POST', '/v1/devices/enroll', boTok, { hostname: `bo-${run}`, os: 'macos', os_version: '15.1', arch: 'arm64', hardware_id: `hw-bo-${run}`, agent_version: '1.0.0' }), 201);
+  const bk = { 'x-device-key': boDev.device_key };
+  expect(await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, bk), 200);
+  expect(await call('POST', '/v1/employees/delete', mgr.token, { ids: [bo.id] }), 403);
+  expect(await call('POST', '/v1/employees/delete', admin, { ids: [bo.id] }), 200);
+  expect(await call('GET', `/v1/employees/${bo.id}`, admin), 404);
+  expect(await call('POST', '/v1/employees/delete', admin, { ids: [bo.id] }), 404);
+  const rel = await call('POST', '/v1/agents/heartbeat', undefined, { agent_version: '1.0.0' }, bk);
+  expect(rel, 401, 'DEVICE_RELEASED'); assert.equal(rel.json.upload_until, rel.json.released_at);
+  expect(await call('POST', '/v1/agents/activity', undefined, { batch_id: randomUUID(), sessions: [] }, bk), 401, 'DEVICE_RELEASED');
+  expect(await call('GET', `/v1/devices/${boDev.device_id}`, it.token), 404); // kept for its agent, shown nowhere
+  expect(await call('POST', '/v1/agents/uninstall', undefined, undefined, bk), 204); // B36 still works
+  expect(await call('POST', '/v1/employees', admin, { name: 'Bo again', email: `bo-${run}@example.test` }), 201); // email free
+  expect(await call('POST', '/v1/employees/delete', admin, { ids: [ada.id] }), 200);
+  expect(await call('GET', `/v1/employees/${ada.id}/screenshots?from=${today}&to=${today}`, admin), 404);
+  ok('delete: releases live devices, agent drained at once, uninstall still works, email free, history gone');
+
+  // bulk-delete-employees: one transaction; an unknown ID deletes nothing
+  const c1 = expect(await call('POST', '/v1/employees', admin, { name: 'Cy', email: `cy-${run}@example.test` }), 201);
+  const c2 = expect(await call('POST', '/v1/employees', admin, { name: 'Di', email: `di-${run}@example.test` }), 201);
+  expect(await call('POST', '/v1/employees/delete', admin, { ids: [] }), 422, 'VALIDATION_FAILED');
+  expect(await call('POST', '/v1/employees/delete', admin, { ids: [c1.id, randomUUID()] }), 404, 'NOT_FOUND');
+  expect(await call('GET', `/v1/employees/${c1.id}`, admin), 200);
+  assert.equal(expect(await call('POST', '/v1/employees/delete', admin, { ids: [c1.id, c2.id, c1.id] }), 200).deleted, 2);
+  expect(await call('GET', `/v1/employees/${c2.id}`, admin), 404);
+  ok('bulk delete: all or nothing, duplicates counted once');
 
   expect(await call('DELETE', `/v1/team/users/${mgr.id}`, admin), 204);
   expect(await call('GET', '/v1/me', mgr.token), 401, 'UNAUTHENTICATED');

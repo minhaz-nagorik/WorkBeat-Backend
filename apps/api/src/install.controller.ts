@@ -60,7 +60,7 @@ export class InstallController {
       if (seat.seat_limit !== null && seat.used >= seat.seat_limit) throw new ApiError(403, 'SEAT_LIMIT_EXCEEDED', 'No free seat');
 
       const { rows: employees } = await c.query(
-        'SELECT id, name, email, department FROM employees WHERE company_id = app_company_id() AND archived_at IS NULL ORDER BY name, id',
+        'SELECT id, name, email, department FROM employees WHERE company_id = app_company_id() ORDER BY name, id',
       );
       const data: Record<string, unknown> = { company_name: seat.name, employees };
       if (!body.employee_id) return { data };
@@ -106,7 +106,7 @@ export class InstallController {
         tag(req, { company_id: tok.company_id });
         const billing = await billingError(c, tok.company_id, 'install');
         if (billing) throw billing;
-        const emp = await c.query('SELECT 1 FROM employees WHERE id = $1 AND archived_at IS NULL', [tok.employee_id]);
+        const emp = await c.query('SELECT 1 FROM employees WHERE id = $1', [tok.employee_id]);
         if (!emp.rowCount) throw new ApiError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found');
 
         // Claim the token; a concurrent use of it waits here and then finds it used.

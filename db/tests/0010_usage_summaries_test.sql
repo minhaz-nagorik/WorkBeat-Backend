@@ -9,6 +9,9 @@ SET LOCAL app.scope = 'system';
 INSERT INTO companies (id, name, slug, uninstall_token_hash, uninstall_token_ciphertext, notice_text) VALUES
   ('aaaaaaaa-0000-0000-0000-000000000001', 'Acme', 'acme', 'u1', '\x00', 'notice'),
   ('bbbbbbbb-0000-0000-0000-000000000001', 'Beta', 'beta', 'u2', '\x00', 'notice');
+INSERT INTO employees (id, company_id, name, email) VALUES -- 0028: summaries reference their employee
+  ('aaaaaaaa-0000-0000-0000-0000000000e1', 'aaaaaaaa-0000-0000-0000-000000000001', 'A', 'a@test.example'),
+  ('bbbbbbbb-0000-0000-0000-0000000000e1', 'bbbbbbbb-0000-0000-0000-000000000001', 'B', 'b@test.example');
 INSERT INTO usage_days (company_id, day) VALUES
   ('aaaaaaaa-0000-0000-0000-000000000001', '2026-11-18'), ('bbbbbbbb-0000-0000-0000-000000000001', '2026-11-18');
 INSERT INTO usage_hours (company_id, employee_id, day, hour, tracked_seconds, sessions, idle_seconds) VALUES

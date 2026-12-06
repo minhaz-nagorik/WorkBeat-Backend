@@ -1,5 +1,5 @@
 // Employee directory, CSV import, monitoring settings, pauses, notice evidence, screenshots (manage-employees).
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ADMIN, employeeFor, idOrNone, portalUser, TEAM_LEAD, User } from '../auth';
@@ -8,6 +8,7 @@ import { baseUrl } from '../http';
 import { Storage, thumbPath } from '../storage';
 import { isDay, localTime, MAX_RANGE_DAYS } from './reports.controller';
 import { listDevices } from './devices.controller';
+import { IMPORT_MAX_ROWS, parseCsv } from './csv-import';
 
 // Fallback for agents that do not report input: a 10-minute bucket is closed by the next sample and
 // sent with the next 10-minute sync, so a working employee's newest one can be ~31 minutes old.
@@ -48,8 +49,8 @@ async function withPresence(c: Tx, rows: any[]) {
   });
 }
 
-const FULL = 'id, name, email, department, manager_user_id, archived_at';
-const IMPORT_MAX_ROWS = 500;
+const FULL = 'id, name, email, department, manager_user_id';
+const bulkDeleteBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(5000) }); // 5000: "select everyone" in one request
 const SCREENSHOT_VIEW_SECONDS = 5 * 60;
 // Tiles load the thumbnail when the agent sent one, else the full JPEG, so pages stay small.
 const SCREENSHOT_PAGE = 24, SCREENSHOT_PAGE_MAX = 60;
@@ -75,33 +76,8 @@ async function assertManager(c: Tx, id: string | null | undefined) {
   const r = await c.query(`SELECT 1 FROM users WHERE id = $1 AND ${TEAM_LEAD}`, [id]);
   if (!r.rowCount) throw new ApiError(422, 'VALIDATION_FAILED', 'manager_user_id is not an enabled user of a team-only role', { fields: ['manager_user_id'] });
 }
-function assertActive(e: { archived_at: Date | null }) {
-  if (e.archived_at) throw new ApiError(409, 'CONFLICT', 'Employee is archived');
-}
 
-// Minimal RFC 4180 reader: quoted fields, "" escapes, CRLF or LF.
-export function parseCsv(text: string): string[][] {
-  text = text.replace(/^\uFEFF/, ''); // Excel's UTF-8 BOM
-  const rows: string[][] = [];
-  let row: string[] = [], cell = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') q = false;
-      else cell += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += ch;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter((r) => r.some((v) => v.trim()));
-}
-
-export type ImportReason = 'name_required' | 'email_invalid' | 'email_repeated' | 'email_exists' | 'email_archived' | 'manager_unknown';
+export type ImportReason = 'name_required' | 'email_invalid' | 'email_repeated' | 'email_exists' | 'manager_unknown';
 
 // Validates every row of an import CSV; lines are 1-based data rows (header not counted).
 async function checkImport(c: Tx, body: unknown) {
@@ -111,33 +87,25 @@ async function checkImport(c: Tx, body: unknown) {
   if (!csv.length) throw new ApiError(422, 'VALIDATION_FAILED', 'The file has no employees');
   if (csv.length > IMPORT_MAX_ROWS) throw new ApiError(413, 'PAYLOAD_TOO_LARGE', `At most ${IMPORT_MAX_ROWS} rows`);
   const { rows: managers } = await c.query(`SELECT id, lower(email) AS email FROM users WHERE company_id = app_company_id() AND ${TEAM_LEAD}`);
-  const { rows: existing } = await c.query('SELECT lower(email) AS email FROM employees WHERE company_id = app_company_id() AND archived_at IS NULL AND email IS NOT NULL');
+  const { rows: existing } = await c.query('SELECT lower(email) AS email FROM employees WHERE company_id = app_company_id()');
   const taken = new Set(existing.map((r) => r.email));
-  // A returning employee is restored, not created again (D46): an email only an archived employee holds is refused.
-  const { rows: gone } = await c.query(
-    'SELECT DISTINCT ON (lower(email)) id, name, lower(email) AS email FROM employees WHERE company_id = app_company_id() AND archived_at IS NOT NULL AND email IS NOT NULL ORDER BY lower(email), archived_at DESC',
-  );
-  const archivedBy = new Map(gone.map((r) => [r.email, r]));
   const count = new Map<string, number>();
   csv.forEach((r) => { const e = (r[1] ?? '').trim().toLowerCase(); count.set(e, (count.get(e) ?? 0) + 1); });
   const rows: { name: string; email: string; department: string | null; manager_user_id: string | null }[] = [];
   const invalid: { line: number; reasons: ImportReason[] }[] = [];
-  const archived: { line: number; employee_id: string; name: string }[] = [];
   csv.forEach((r, i) => {
     const [name = '', mail = '', dept = '', mgr = ''] = r.map((v) => v.trim());
     const email = mail.toLowerCase(), line = i + 1, reasons: ImportReason[] = [];
     const manager = mgr ? managers.find((m) => m.email === mgr.toLowerCase()) : null;
-    const old = taken.has(email) ? undefined : archivedBy.get(email);
     if (!name) reasons.push('name_required');
     if (!employeeBody.shape.email.safeParse(email).success) reasons.push('email_invalid');
     else if (count.get(email)! > 1) reasons.push('email_repeated');
     if (taken.has(email)) reasons.push('email_exists');
-    if (old) { reasons.push('email_archived'); archived.push({ line, employee_id: old.id, name: old.name }); }
     if (mgr && !manager) reasons.push('manager_unknown');
     if (reasons.length) invalid.push({ line, reasons });
     rows.push({ name, email, department: dept || null, manager_user_id: manager?.id ?? null });
   });
-  return { rows, invalid, archived };
+  return { rows, invalid };
 }
 
 @Controller('v1/employees')
@@ -145,14 +113,14 @@ export class EmployeesController {
   constructor(@Inject(Db) private db: Db, @Inject(Storage) private storage: Storage) {}
 
   @Get()
-  async list(@Req() req: FastifyRequest, @Query('archived') archived?: string, @Query('manager_user_id') managerId?: string) {
+  async list(@Req() req: FastifyRequest, @Query('manager_user_id') managerId?: string) {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.view');
       const { rows } = await c.query(
         `SELECT ${FULL} FROM employees
-          WHERE company_id = app_company_id() AND ($1 OR archived_at IS NULL) AND (NOT $2 OR manager_user_id = $3)
-            AND ($4::uuid IS NULL OR manager_user_id = $4) ORDER BY name, id`,
-        [archived === 'true', u.team_only, u.id, managerId ? idOrNone(managerId) : null],
+          WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2)
+            AND ($3::uuid IS NULL OR manager_user_id = $3) ORDER BY name, id`,
+        [u.team_only, u.id, managerId ? idOrNone(managerId) : null],
       );
       return { data: await withPresence(c, rows) };
     });
@@ -178,8 +146,8 @@ export class EmployeesController {
   async importCheck(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
       await portalUser(c, req, 'employees.edit');
-      const { rows, invalid, archived } = await checkImport(c, req.body);
-      return { data: { rows: rows.length, invalid, archived } };
+      const { rows, invalid } = await checkImport(c, req.body);
+      return { data: { rows: rows.length, invalid } };
     });
   }
 
@@ -187,8 +155,8 @@ export class EmployeesController {
   async import(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.edit');
-      const { rows, invalid, archived } = await checkImport(c, req.body);
-      if (invalid.length) throw new ApiError(422, 'VALIDATION_FAILED', 'Invalid rows', { lines: invalid.map((x) => x.line), invalid, ...(archived.length ? { archived } : {}) });
+      const { rows, invalid } = await checkImport(c, req.body);
+      if (invalid.length) throw new ApiError(422, 'VALIDATION_FAILED', 'Invalid rows', { lines: invalid.map((x) => x.line), invalid });
       await c.query( // employees_email unique: a concurrent import of the same email → 409, nothing written
         `INSERT INTO employees (company_id, name, email, department, manager_user_id)
          SELECT $1, x.name, x.email, x.department, x.manager_user_id
@@ -214,7 +182,6 @@ export class EmployeesController {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.edit');
       const e = await employeeFor(c, u, id);
-      assertActive(e);
       const b = parse(employeeBody.partial(), raw);
       await assertManager(c, b.manager_user_id);
       const { rows: [r] } = await c.query(
@@ -228,32 +195,20 @@ export class EmployeesController {
     });
   }
 
-  @Delete(':id')
-  async archive(@Req() req: FastifyRequest, @Param('id') id: string, @Res({ passthrough: true }) res: FastifyReply) {
-    await this.db.tx(async (c) => {
-      const u = await portalUser(c, req, 'employees.edit');
-      const e = await employeeFor(c, u, id);
-      await c.query('UPDATE employees SET archived_at = coalesce(archived_at, now()) WHERE id = $1', [e.id]); // trigger → 409 EMPLOYEE_HAS_DEVICES
-    });
-    res.status(204);
-  }
-
-  // A returning employee is restored, not created again (D46). Takes no seat: their computer enrolls again as a new binding.
-  @Post(':id/restore')
-  async restore(@Req() req: FastifyRequest, @Param('id') id: string, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
+  // delete-employees, bulk-delete-employees: live devices are released exactly as POST /v1/devices/:id/release does,
+  // then the employee rows go and ON DELETE CASCADE removes everything of theirs (0028). Devices stay, released,
+  // without them. One transaction (one approval); any ID unknown or outside the caller's scope → 404, nothing deleted.
+  @Post('delete')
+  @HttpCode(200)
+  async removeMany(@Req() req: FastifyRequest, @Body() raw: unknown) {
     return this.db.tx(async (c) => {
-      const u = await portalUser(c, req, ADMIN);
-      const e = await employeeFor(c, u, id);
-      const b = parse(z.object({ email: employeeBody.shape.email.optional() }), raw ?? {});
-      res.status(200);
-      if (!e.archived_at) return { data: (await withPresence(c, [e]))[0] };
-      const email = b.email ?? e.email;
-      if (!email) throw new ApiError(422, 'VALIDATION_FAILED', 'The employee has no email; send one', { fields: ['email'] });
-      const { rows: [r] } = await c.query( // employees_email unique → 409 CONFLICT
-        `UPDATE employees SET archived_at = NULL, email = $2 WHERE id = $1 RETURNING ${FULL}`,
-        [e.id, email],
-      );
-      return { data: (await withPresence(c, [r]))[0] };
+      const u = await portalUser(c, req, 'employees.edit');
+      const ids = [...new Set(parse(bulkDeleteBody, raw).ids)];
+      const { rows } = await c.query('SELECT id FROM employees WHERE id = ANY($1::uuid[]) AND (NOT $2 OR manager_user_id = $3)', [ids, u.team_only, u.id]);
+      if (rows.length !== ids.length) throw new ApiError(404, 'NOT_FOUND', 'Employee not found');
+      await c.query('UPDATE devices SET released_at = now() WHERE employee_id = ANY($1::uuid[]) AND released_at IS NULL', [ids]);
+      await c.query('DELETE FROM employees WHERE id = ANY($1::uuid[])', [ids]);
+      return { data: { deleted: ids.length } };
     });
   }
 
@@ -295,7 +250,6 @@ export class EmployeesController {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.edit');
       const e = await employeeFor(c, u, id);
-      assertActive(e);
       const b = parse(settingsBody, raw);
       const { rows: [l] } = await c.query('SELECT tier_interval(screenshot_tier) AS min FROM licenses');
       const iv = b.screenshot_interval_seconds;
@@ -327,7 +281,6 @@ export class EmployeesController {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.edit');
       const e = await employeeFor(c, u, id);
-      assertActive(e);
       const b = parse(z.object({
         starts_at: z.string().datetime({ offset: true }).optional(),
         ends_at: z.string().datetime({ offset: true }),
@@ -352,7 +305,6 @@ export class EmployeesController {
   async patchPause(@Req() req: FastifyRequest, @Param('id') id: string, @Param('pause_id') pauseId: string, @Body() raw: unknown) {
     return this.db.tx(async (c) => {
       const { e, p } = await this.pauseFor(c, req, id, pauseId);
-      assertActive(e);
       const b = parse(z.object({ ends_at: z.string().datetime({ offset: true }) }), raw);
       const end = new Date(b.ends_at);
       if (end <= p.starts_at || end.getTime() <= Date.now()) throw new ApiError(422, 'VALIDATION_FAILED', 'ends_at must be after starts_at and now', { fields: ['ends_at'] });
@@ -365,7 +317,6 @@ export class EmployeesController {
   async cancelPause(@Req() req: FastifyRequest, @Param('id') id: string, @Param('pause_id') pauseId: string, @Res({ passthrough: true }) res: FastifyReply) {
     return this.db.tx(async (c) => {
       const { e, p, u } = await this.pauseFor(c, req, id, pauseId);
-      assertActive(e);
       const { rows: [r] } = await c.query(`UPDATE monitoring_pauses SET cancelled_at = now(), cancelled_by = $2 WHERE id = $1 RETURNING ${PAUSE}`, [p.id, u.id]);
       res.status(200);
       return { data: r };

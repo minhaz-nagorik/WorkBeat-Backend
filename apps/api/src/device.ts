@@ -20,11 +20,13 @@ export async function authDeviceHash(c: Tx, keyHash: string, kind: RouteKind): P
   if (!rows[0]) throw new ApiError(401, 'DEVICE_REVOKED', 'Device key not accepted');
   const d = rows[0];
   if (d.released) {
+    // Its employee was deleted (delete-employees): nothing more is stored, so no upload window and the agent wipes at once.
+    const gone = d.employee_id === null;
     const uploadWindow = d.released_at.getTime() + LIMITS.releasedUploadDays * 86400_000;
-    if (kind !== 'uninstall' && !(kind === 'upload' && Date.now() < uploadWindow)) {
+    if (kind !== 'uninstall' && (gone || !(kind === 'upload' && Date.now() < uploadWindow))) {
       throw new ApiError(401, 'DEVICE_RELEASED', 'Device released', {
         released_at: d.released_at,
-        upload_until: new Date(d.released_at.getTime() + LIMITS.releasedUploadUntilHours * 3600_000),
+        upload_until: gone ? d.released_at : new Date(d.released_at.getTime() + LIMITS.releasedUploadUntilHours * 3600_000),
       });
     }
   }

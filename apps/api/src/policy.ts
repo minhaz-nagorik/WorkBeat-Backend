@@ -18,7 +18,11 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
     [dev.device_id],
   );
   const [rules, sensitive, pauses] = await Promise.all([
-    c.query('SELECT id, type, pattern, reason FROM block_rules WHERE company_id = app_company_id() ORDER BY created_at, id'),
+    c.query( // the company's rules plus the employee's department's (department-block-rules); department never sent
+      `SELECT r.id, r.type, r.pattern, r.reason FROM block_rules r
+        WHERE r.company_id = app_company_id()
+          AND (r.department IS NULL OR lower(btrim(r.department)) = (SELECT lower(btrim(e.department)) FROM employees e WHERE e.id = $1))
+        ORDER BY r.created_at, r.id`, [dev.employee_id]),
     c.query( // the company's own sites and WorkBeat's for every company (A19); UNION de-duplicates
       `SELECT lower(pattern) AS pattern FROM sensitive_domains WHERE company_id = app_company_id()
        UNION SELECT lower(pattern) FROM platform_sensitive_domains ORDER BY 1`,

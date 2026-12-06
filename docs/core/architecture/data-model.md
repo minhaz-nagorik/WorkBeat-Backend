@@ -170,11 +170,12 @@ Webhook idempotency. `id text PK` (Stripe `evt_…`), `type`, `payload jsonb`, `
 | id | uuid PK | |
 | company_id | uuid FK NOT NULL | |
 | name | text NOT NULL | |
-| email | citext NULL | unique per company among non-archived |
+| email | citext NOT NULL | unique per company |
 | department | text NULL | free text (PRD, prototype filter) |
 | manager_user_id | uuid FK users NULL | one manager per employee (prototype) |
-| archived_at | timestamptz NULL | "remove"; refused while the employee has a binding that is not released (D46, D48, 0003) |
 | created_at, updated_at | timestamptz NOT NULL | |
+
+Deleting an employee cascades to every row that names them (0028, delete-employees); their devices stay, released, with `employee_id` NULL.
 
 ### employee_monitoring_settings
 1:1 with employee, created with it (D37).

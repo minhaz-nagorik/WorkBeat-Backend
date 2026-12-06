@@ -22,7 +22,7 @@ SELECT pg_temp.ok((SELECT 'fillfactor=85' = ANY (reloptions) FROM pg_class WHERE
 SET LOCAL app.scope = 'tenant';
 SET LOCAL app.company_id = 'aaaaaaaa-0000-0000-0000-000000000015';
 SET LOCAL enable_seqscan = off;
-SELECT pg_temp.ok(pg_temp.plan('SELECT id FROM employees WHERE company_id = app_company_id() AND archived_at IS NULL')
+SELECT pg_temp.ok(pg_temp.plan('SELECT id FROM employees WHERE company_id = app_company_id()')
                   ~ 'Index Cond: \(+company_id = ', 'employee lookup uses a company_id index');
 SELECT pg_temp.ok(pg_temp.plan($q$SELECT 1 FROM users WHERE company_id = app_company_id() AND role = 'company_admin'$q$)
                   ~ 'Index Cond: \(+company_id = ', 'user lookup uses a company_id index');

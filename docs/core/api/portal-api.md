@@ -453,22 +453,15 @@ Notes: sets `companies.min_agent_version` and raises `companies.policy_version`.
 ### `GET /v1/employees`
 Roles: company_admin and it_admin (all fields, round 6), manager (own team) · Spec: [`employee-directory`][employee-directory], B18
 The employee directory.
-Query:
-
-| field | type | required | notes |
-|---|---|---|---|
-| archived | bool | no | `true` includes archived employees |
-
 Response `200`: array<object>:
 
 | field | type | notes |
 |---|---|---|
 | id | uuid | |
 | name | string | |
-| email | string \| null | |
+| email | string | |
 | department | string \| null | |
 | manager_user_id | uuid \| null | |
-| archived_at | ISO-8601 datetime \| null | |
 
 Errors: none route-specific.
 Notes: B18's narrower `it_admin` field list ended with round 6 (17 Nov 2026).
@@ -491,7 +484,7 @@ Errors:
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | not company_admin |
-| 409 | `CONFLICT` | email held by a non-archived employee |
+| 409 | `CONFLICT` | email held by another employee |
 | 422 | `VALIDATION_FAILED` | `manager_user_id` not an enabled manager of the company |
 
 Notes: creates the `employee_monitoring_settings` row: every switch true, `screenshot_interval_seconds` = tier interval (0 when `off`).
@@ -507,50 +500,29 @@ Errors: `404 NOT_FOUND`.
 Roles: company_admin · Spec: [`employee-directory`][employee-directory], [`manager-teams`][manager-teams]
 Edit an employee.
 Request: `name`, `email`, `department`, `manager_user_id` as in POST, all optional.
-Response `200`: the employee as in GET (company_admin fields, without `presence`). Archived → `409 CONFLICT`.
+Response `200`: the employee as in GET (company_admin fields, without `presence`).
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT` (email); `422 VALIDATION_FAILED` (manager).
 
-### `DELETE /v1/employees/:id`
-Roles: company_admin · Spec: [`employee-directory`][employee-directory]
-Remove (archive) an employee.
-Request: none.
-Response `204`; already archived → `204`.
+### `POST /v1/employees/delete`
+Roles: employees.edit (a member's delete waits for approval, as one change) · Spec: [`bulk-delete-employees`][bulk-delete-employees]
+Delete one or more employees and everything recorded about them, in one transaction. Cannot be undone.
+Request: `{ "ids": ["<uuid>", …] }`, 1 to 5000 IDs; a repeated ID counts once.
+Response `200 { "data": { "deleted": 3 } }`.
 Errors:
 
 | status | code | when |
 |---|---|---|
-| 403 | `FORBIDDEN` | not company_admin |
-| 404 | `NOT_FOUND` | unknown or other company |
-| 409 | `EMPLOYEE_HAS_DEVICES` | a binding (device row) of the employee has `released_at` NULL (0003) |
+| 403 | `FORBIDDEN` | no `employees.edit` |
+| 404 | `NOT_FOUND` | any ID unknown, of another company, outside a team-only caller's team, or already deleted; nothing is deleted |
+| 422 | `VALIDATION_FAILED` | `ids` empty, over 5000, or not UUIDs |
 
-Notes: sets `archived_at`; rows and history kept. Archived employees leave `/license/validate` and cannot be picked in WorkBeat Setup; their email is free again.
-
-### `POST /v1/employees/:id/restore`
-Roles: company_admin · Spec: [`employee-directory`][employee-directory], D46
-Bring back an archived employee: same `id`, history, settings, pauses and manager.
-Request (optional body):
-
-| field | type | required | notes |
-|---|---|---|---|
-| email | string | no | replaces the stored email, e.g. when the old one was given to someone else |
-
-Response `200`: the employee as in GET; not archived → `200`, nothing changes.
-Errors:
-
-| status | code | when |
-|---|---|---|
-| 403 | `FORBIDDEN` | not company_admin |
-| 404 | `NOT_FOUND` | unknown or other company |
-| 409 | `CONFLICT` | a non-archived employee holds the email |
-| 422 | `VALIDATION_FAILED` | `email` malformed, or the employee has no email and none is sent |
-
-Notes: takes no seat and creates no binding; the employee's computer enrolls again through WorkBeat Setup, which makes a new binding. Their past activity counts again in totals without `employee_id`. To offer "restore instead" when adding someone, look for the email in `GET /v1/employees?archived=true`.
+Notes: first releases every device of the employees not yet released, exactly as `POST /v1/devices/:id/release`; then deletes the employee rows, and `ON DELETE CASCADE` removes their settings, pauses, enrollment tokens, activity, summaries, screenshots, notice acknowledgements and alerts (0028). Screenshot files are queued and removed from storage by `/cron/cleanup`. The devices stay, released and without an employee, so their agents get `401 DEVICE_RELEASED` with `upload_until` = `released_at`; they appear in no device list. Past reports no longer count the employee. Their email is free at once.
 
 ### `POST /v1/employees/import/check`
 Roles: employees.edit · Spec: [`employee-directory`][employee-directory]
 Validate an import CSV without writing anything. Never waits for approval.
 Request: as `POST /v1/employees/import`.
-Response `200`: `rows` int, `invalid` array<{ `line` int, `reasons` array<string> }>, `archived` array<{ `line` int, `employee_id` uuid, `name` string }>.
+Response `200`: `rows` int, `invalid` array<{ `line` int, `reasons` array<string> }>.
 Errors: as `POST /v1/employees/import`.
 
 ### `POST /v1/employees/import`
@@ -568,7 +540,7 @@ Errors:
 | 413 | `PAYLOAD_TOO_LARGE` | over 500 rows or 2 MiB |
 | 422 | `VALIDATION_FAILED` | no data rows, or any invalid row; carries `lines` array<int> and `invalid` array<{ `line`, `reasons` }> |
 
-Notes: all or nothing. Lines are 1-based data rows, header not counted. Reasons: `name_required`, `email_invalid`, `email_repeated`, `email_exists`, `email_archived`, `manager_unknown`. A `422` with `email_archived` also carries `archived`: array<{ `line` int, `employee_id` uuid, `name` string }>, so the console can offer `POST /v1/employees/:id/restore`.
+Notes: all or nothing. Lines are 1-based data rows, header not counted. Reasons: `name_required`, `email_invalid`, `email_repeated`, `email_exists`, `manager_unknown`.
 
 ### `GET /v1/employees/:id/notice-acknowledgements`
 Roles: company_admin · Spec: [`notice-acknowledgement`][notice-acknowledgement]
@@ -750,7 +722,7 @@ Block rules, sensitive domains and the notice reach devices through `GET /v1/age
 Roles: company_admin, it_admin, manager · Spec: [`block-rules`][block-rules]
 The website block list.
 Request: none.
-Response `200`: array of `{ id: uuid, type: enum(domain|url), pattern: string, reason: string|null, created_at: ISO-8601 datetime }`.
+Response `200`: array of `{ id: uuid, type: enum(domain|url), pattern: string, reason: string|null, department: string|null, created_at: ISO-8601 datetime, created_by_name: string|null }`; `department` null = the whole company.
 Errors: none route-specific.
 
 ### `POST /v1/block-rules`
@@ -763,25 +735,42 @@ Request:
 | type | enum(domain\|url\|regex) | yes | `regex` is compiled to `url` rules, never stored |
 | pattern | string | yes | `domain`: bare host name, stored lower case. `url`: Chrome URLBlocklist filter. `regex`: anchored literal host (optional `(www\.)?` or alternation of literal hosts) + literal path prefix + optional `.*` |
 | reason | string | no | |
+| departments | array<string> | no | 1–200 departments, each 1–200 characters after trimming; one rule each, all or nothing. Omitted = the whole company ([`department-block-rules`][department-block-rules]) |
 
-Response `201`: the rule; for `regex`, the created `url` rules (array).
+Response `201`: the rule; for `regex` or `departments`, the created rules (array).
 Errors:
 
 | status | code | when |
 |---|---|---|
 | 403 | `FORBIDDEN` | manager |
-| 409 | `CONFLICT` | duplicate `(type, lower(pattern))` |
-| 422 | `VALIDATION_FAILED` | invalid pattern for its type; regex that cannot be compiled |
+| 409 | `CONFLICT` | duplicate `(department, type, lower(pattern))`, department compared ignoring case and surrounding spaces; the site is already blocked in the other scope (whole company versus departments); nothing is added |
+| 422 | `VALIDATION_FAILED` | invalid pattern for its type; regex that cannot be compiled; `departments` empty or holding a blank name |
 
-Notes: sets `created_by`; raises `companies.policy_version`.
+Notes: sets `created_by`; raises `companies.policy_version`. A device receives the company rules plus those of its employee's department (`agent-policy`).
+
+### `POST /v1/block-rules/replace`
+Roles: company_admin, it_admin · Spec: [`department-block-rules`][department-block-rules]
+Replace one site's rules, such as its rules for several departments, with new ones. The console's Edit.
+Request: `ids` array<uuid> (1–200, the rules to replace) plus the `POST /v1/block-rules` body.
+Response `200`: the new rules (array). `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing changes); `409 CONFLICT` (a new rule duplicates or mixes scope with a rule outside `ids`; nothing changes); `422 VALIDATION_FAILED`.
+Notes: one transaction: the old rules are deleted, then the new ones added, with new IDs. Raises `companies.policy_version`.
+
+### `POST /v1/block-rules/delete`
+Roles: company_admin, it_admin · Spec: [`department-block-rules`][department-block-rules]
+Delete a group of block rules.
+Request: `ids` array<uuid>, 1–200.
+Response `200`: `deleted` int. `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing is deleted); `422 VALIDATION_FAILED`.
+Notes: raises `companies.policy_version`.
 
 ### `PATCH /v1/block-rules/:id`
 Roles: company_admin, it_admin · Spec: [`block-rules`][block-rules]
 Edit a block rule.
 Request: `pattern` string, `reason` string; both optional.
-Response `200`: the rule `{ id, type, pattern, reason, created_at }`.
+Response `200`: the rule `{ id, type, pattern, reason, department, created_at }`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `409 CONFLICT`; `422 VALIDATION_FAILED`.
-Notes: raises `companies.policy_version`.
+Notes: raises `companies.policy_version`. To be removed once the console uses `POST /v1/block-rules/replace` ([`department-block-rules`][department-block-rules]).
 
 ### `DELETE /v1/block-rules/:id`
 Roles: company_admin, it_admin · Spec: [`block-rules`][block-rules]
@@ -789,7 +778,7 @@ Remove a block rule.
 Request: none.
 Response `204`.
 Errors: `403 FORBIDDEN`; `404 NOT_FOUND`.
-Notes: raises `companies.policy_version`.
+Notes: raises `companies.policy_version`. To be removed once the console uses `POST /v1/block-rules/delete`.
 
 ### `GET /v1/sensitive-domains`
 Roles: company_admin, manager · Spec: [`sensitive-domains`][sensitive-domains]
@@ -832,26 +821,54 @@ Request:
 | pattern | string | yes | `domain`: bare host name; `app`: non-empty app name or bundle ID |
 | category | enum(productive\|neutral\|unproductive) | yes | |
 | department | string\|null | no | 1–200 characters after trimming; omitted or `null` = the whole company |
+| departments | array<string> | no | instead of `department`: 1–200 departments, one rule each, all or nothing ([`rules-for-chosen-departments`][rules-for-chosen-departments]) |
 
-Response `201`: the rule.
-Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(department, match_type, lower(pattern))`, department compared ignoring case and surrounding spaces); `422 VALIDATION_FAILED`.
+Response `201`: the rule; with `departments`, an array of the rules in the order sent.
+Errors: `403 FORBIDDEN` (manager, it_admin); `409 CONFLICT` (duplicate `(department, match_type, lower(pattern))`, department compared ignoring case and surrounding spaces; with `departments` nothing is added); `422 VALIDATION_FAILED` (also both `department` and `departments`, or `departments` empty).
 Notes on matching: for an employee, rules for their current department win over company rules; among domains the longest match wins; otherwise `neutral`.
 Notes: `created_by` set (derived, `0002`). No `policy_version` change.
 
-### `PATCH /v1/productivity-rules/:id`
-Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
-Change a rule's category.
-Request: `category` enum(productive\|neutral\|unproductive), required.
-Response `200`: the rule `{ id, match_type, pattern, category, department }`.
-Errors: `403 FORBIDDEN`; `404 NOT_FOUND`; `422 VALIDATION_FAILED`.
-Notes: re-categorises history in every later report; no `policy_version` change, no activity row written.
+### `POST /v1/productivity-rules/replace`
+Roles: policy.edit · Spec: [`rules-for-chosen-departments`][rules-for-chosen-departments]
+Replace a group of rules, such as one app's rules for several departments, with new ones. The console's Edit and category change.
+Request: `ids` array<uuid> (1–200, the rules to replace) plus the `POST /v1/productivity-rules` body (`department` or `departments`).
+Response `200`: the new rules, in the order of `departments`. `202 PENDING_APPROVAL` when it waits for approval.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing changes); `409 CONFLICT` (a new rule duplicates a rule outside `ids`; nothing changes); `422 VALIDATION_FAILED`.
+Notes: one transaction: the old rules are deleted, then the new ones added, with new IDs.
 
-### `DELETE /v1/productivity-rules/:id`
-Roles: company_admin · Spec: [`productivity-rules`][productivity-rules]
-Remove a productivity rule.
-Request: none.
-Response `204`.
-Errors: `403 FORBIDDEN`; `404 NOT_FOUND`.
+### `POST /v1/productivity-rules/delete`
+Roles: policy.edit · Spec: [`rules-for-chosen-departments`][rules-for-chosen-departments]
+Delete a group of rules.
+Request: `ids` array<uuid>, 1–200.
+Response `200`: `deleted` int.
+Errors: `403 FORBIDDEN`; `404 NOT_FOUND` (any ID unknown or already gone; nothing is deleted); `422 VALIDATION_FAILED`.
+
+### `POST /v1/productivity-rules/import`, `POST /v1/block-rules/import`, `POST /v1/sensitive-domains/import`
+Roles: policy.edit (a member's import waits for approval) · Spec: [`import-policy-lists`][import-policy-lists]
+Import a policy list from CSV. Each has a read-only `…/import/check` that answers `200` `rows` int, `invalid` array<{ `line` int, `reasons` array<string> }> and never waits for approval.
+Request: the raw file as the body with `Content-Type: text/csv`, UTF-8, at most 2 MiB and 500 rows, header row optional. Columns:
+
+| route | columns | header spotted by |
+|---|---|---|
+| productivity-rules | `type` (`app` or `website`), app or website, `count as`, department (optional) | first cell `type` |
+| block-rules | website (whole websites only, A20), reason (optional), department (optional). `/check` also answers `warnings` array<{ `line`, `reasons` }>: `department_unknown` when no employee has the department; it does not stop the import. One site's lines and rules must all name departments or none, else `scope_mixed` | first cell `website` |
+| sensitive-domains | website | first cell `website` |
+
+Response `201`: `created` int.
+
+Errors:
+
+| status | code | when |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | body not `text/csv` |
+| 403 | `FORBIDDEN` | no `policy.edit` |
+| 409 | `CONFLICT` | a concurrent write added one of the entries |
+| 413 | `PAYLOAD_TOO_LARGE` | over 500 rows or 2 MiB |
+| 422 | `VALIDATION_FAILED` | no data rows, or any invalid row; carries `lines` array<int> and `invalid` array<{ `line`, `reasons` }> |
+
+Staff import WorkBeat's own private sites the same way at `POST /v1/staff/sensitive-domains/import` (and `…/check`), one `website` column, staff only; it waits for another staff member's approval like the single add.
+
+Notes: all or nothing; each line gets the checks of the list's single add. Reasons: `type_invalid`, `pattern_required`, `pattern_invalid`, `category_invalid`, `department_invalid`, `reason_too_long`, `private_already`, `repeated` (on another line), `exists` (already on the list).
 
 ### `GET /v1/settings/notice`
 Roles: company_admin · Spec: [`collection-notice`][collection-notice]
@@ -976,7 +993,6 @@ Common query:
 | department | string | no | |
 
 Every response carries the effective `from` and `to` (a `from` before retention moves to the first retained day). Periods with no rows, paused ones included, count as zero.
-Without `employee_id`, totals (and exports) count only employees who are not archived; with `employee_id` an archived employee's history is still returned. The dashboard's `today` follows the same rule.
 Common errors:
 
 | status | code | when |
@@ -1158,9 +1174,13 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [device-lifecycle]: ../../openspec/changes/enroll-devices/specs/device-lifecycle/spec.md
 [agent-policy]: ../../openspec/changes/serve-agent-policy/specs/agent-policy/spec.md
 [block-rules]: ../../openspec/changes/serve-agent-policy/specs/block-rules/spec.md
+[department-block-rules]: ../../openspec/changes/department-block-rules/proposal.md
 [sensitive-domains]: ../../openspec/changes/serve-agent-policy/specs/sensitive-domains/spec.md
 [productivity-rules]: ../../openspec/changes/serve-agent-policy/specs/productivity-rules/spec.md
 [department-productivity-rules]: ../../openspec/changes/department-productivity-rules/specs/productivity-rules/spec.md
+[edit-productivity-rules]: ../../openspec/changes/edit-productivity-rules/specs/productivity-rules/spec.md
+[delete-employees]: ../../openspec/changes/delete-employees/specs/employee-directory/spec.md
+[bulk-delete-employees]: ../../openspec/changes/bulk-delete-employees/specs/employee-directory/spec.md
 [collection-notice]: ../../openspec/changes/serve-agent-policy/specs/collection-notice/spec.md
 [alerts-feed]: ../../openspec/changes/process-tamper-alerts/specs/alerts-feed/spec.md
 [screenshot-access]: ../../openspec/changes/ingest-activity/specs/screenshot-access/spec.md
@@ -1168,3 +1188,5 @@ Nothing is left open (round 3 of the WorkBeat Admin requests, 16 Nov 2026). Sett
 [calendar-and-timesheets]: ../../openspec/changes/report-usage/specs/calendar-and-timesheets/spec.md
 [data-export]: ../../openspec/changes/report-usage/specs/data-export/spec.md
 [dashboard-summary]: ../../openspec/changes/report-usage/specs/dashboard-summary/spec.md
+[import-policy-lists]: ../../openspec/changes/import-policy-lists/specs/import-policy-lists/spec.md
+[rules-for-chosen-departments]: ../../openspec/changes/rules-for-chosen-departments/specs/productivity-rules/spec.md

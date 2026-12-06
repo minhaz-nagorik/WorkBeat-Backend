@@ -23,6 +23,8 @@ const person = (x: Ctx) => one(x.c, 'SELECT name FROM users WHERE id = $1', x.pa
 const roleName = async (x: Ctx, roleId: string | undefined) =>
   roleId ? (await one(x.c, 'SELECT name FROM roles WHERE id = $1', roleId)).name ?? 'a role' : 'Company Admin';
 const invitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $1', x.params.id).then((r) => r.email ?? 'someone');
+// department-block-rules: " for the Sales, Support departments", or `none` when no department is named.
+const forDepts = (ds: unknown, none: string) => (Array.isArray(ds) && ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : none);
 const CATEGORY: Record<string, string> = { productive: 'productive', neutral: 'neutral', unproductive: 'unproductive' };
 
 // Keyed by `${method} ${route}`; only these routes become changes.
@@ -30,9 +32,16 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/employees': { resource: 'employee', action: 'create', summary: async (x) => `Add employee ${x.body?.name} (${x.body?.email})` },
   'POST /v1/employees/import': { resource: 'employee_import', action: 'import',
     summary: async (x) => `Import ${x.result?.data?.created ?? 0} employees from a CSV file` },
-  'POST /v1/employees/:id/restore': { resource: 'employee', action: 'restore', target: id, summary: async (x) => `Restore employee ${await emp(x)}` },
   'PATCH /v1/employees/:id': { resource: 'employee', action: 'update', target: id, summary: async (x) => `Change the details of ${await emp(x)}` },
-  'DELETE /v1/employees/:id': { resource: 'employee', action: 'delete', target: id, summary: async (x) => `Archive employee ${await emp(x)}` },
+  'POST /v1/productivity-rules/import': { resource: 'productivity_rule', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} productivity rules from a CSV file` },
+  'POST /v1/block-rules/import': { resource: 'block_rule', action: 'import', summary: async (x) => `Import ${x.result?.data?.created ?? 0} blocked websites from a CSV file` },
+  'POST /v1/sensitive-domains/import': { resource: 'sensitive_domain', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} private sites from a CSV file` },
+  'POST /v1/employees/delete': { resource: 'employee', action: 'delete', summary: async (x) => {
+    const { rows } = await x.c.query('SELECT name FROM employees WHERE id = ANY($1::uuid[]) ORDER BY name', [x.body?.ids ?? []]);
+    return `Delete ${rows.length} employee${rows.length === 1 ? '' : 's'} and everything recorded about them: ${rows.map((r) => r.name).join(', ')}`;
+  } },
   'PUT /v1/employees/:id/monitoring-settings': { resource: 'monitoring_settings', action: 'update', target: id,
     summary: async (x) => `Change what is monitored for ${await emp(x)}` },
   'POST /v1/employees/:id/pauses': { resource: 'pause', action: 'create', target: id, summary: async (x) => `Pause monitoring of ${await emp(x)}` },
@@ -48,18 +57,34 @@ const APPROVAL: Record<string, Spec> = {
   'POST /v1/devices/:id/release': { resource: 'device', action: 'release', target: id, summary: async (x) => `Release computer ${await host(x)}` },
   'POST /v1/alerts/:id/resolve': { resource: 'alert', action: 'resolve', target: id,
     summary: async (x) => `Mark an alert on ${(await one(x.c, 'SELECT hostname FROM tamper_events WHERE id = $1', x.params.id)).hostname ?? 'a computer'} as resolved` },
-  'POST /v1/block-rules': { resource: 'block_rule', action: 'create', summary: async (x) => `Block ${x.body?.type === 'domain' ? 'website ' : ''}${x.body?.pattern}` },
+  'POST /v1/block-rules': { resource: 'block_rule', action: 'create',
+    summary: async (x) => `Block ${x.body?.type === 'domain' ? 'website ' : ''}${x.body?.pattern}${forDepts(x.body?.departments, '')}`.slice(0, 300) },
+  'POST /v1/block-rules/replace': { resource: 'block_rule', action: 'update',
+    summary: async (x) => `Change the block of ${x.body?.pattern}${forDepts(x.body?.departments, ' for the whole company')}`.slice(0, 300) },
+  'POST /v1/block-rules/delete': { resource: 'block_rule', action: 'delete', summary: async (x) => {
+    const { rows } = await x.c.query('SELECT pattern, department FROM block_rules WHERE id = ANY($1::uuid[]) ORDER BY department NULLS FIRST', [x.body?.ids ?? []]);
+    return `Unblock ${rows[0]?.pattern ?? 'a website'}${forDepts(rows.map((r) => r.department).filter(Boolean), '')}`.slice(0, 300);
+  } },
   'PATCH /v1/block-rules/:id': { resource: 'block_rule', action: 'update', target: id, summary: async (x) => `Change the block of ${await rule('block_rules')(x)}` },
   'DELETE /v1/block-rules/:id': { resource: 'block_rule', action: 'delete', target: id, summary: async (x) => `Unblock ${await rule('block_rules')(x)}` },
   'POST /v1/sensitive-domains': { resource: 'sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a private site` },
   'DELETE /v1/sensitive-domains/:id': { resource: 'sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${await rule('sensitive_domains')(x)} as a private site` },
   'POST /v1/productivity-rules': { resource: 'productivity_rule', action: 'create',
-    summary: async (x) => `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${x.body?.department ? ` for the ${x.body.department} department` : ''}` },
-  'PATCH /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'update', target: id,
-    summary: async (x) => `Change how ${await rule('productivity_rules')(x)} is counted` },
-  'DELETE /v1/productivity-rules/:id': { resource: 'productivity_rule', action: 'delete', target: id,
-    summary: async (x) => `Remove the productivity rule for ${await rule('productivity_rules')(x)}` },
+    summary: async (x) => {
+      const ds: string[] = Array.isArray(x.body?.departments) ? x.body.departments : x.body?.department ? [x.body.department] : [];
+      return `Count ${x.body?.pattern} as ${CATEGORY[x.body?.category] ?? 'a category'}${ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : ''}`.slice(0, 300); // changes.summary ≤ 300
+    } },
+  'POST /v1/productivity-rules/replace': { resource: 'productivity_rule', action: 'update',
+    summary: async (x) => {
+      const ds: string[] = Array.isArray(x.body?.departments) ? x.body.departments : x.body?.department ? [x.body.department] : [];
+      return `Change the rule for ${x.body?.pattern} to ${CATEGORY[x.body?.category] ?? 'a category'} for ${ds.length ? ds.join(', ') : 'the whole company'}`.slice(0, 300);
+    } },
+  'POST /v1/productivity-rules/delete': { resource: 'productivity_rule', action: 'delete',
+    summary: async (x) => {
+      const { rows } = await x.c.query('SELECT pattern, department FROM productivity_rules WHERE id = ANY($1::uuid[]) ORDER BY department NULLS FIRST', [x.body?.ids ?? []]);
+      return `Remove the productivity rule for ${rows[0]?.pattern ?? 'an app or website'}${rows.some((r) => r.department) ? ` in ${rows.map((r) => r.department ?? 'the whole company').join(', ')}` : ''}`.slice(0, 300);
+    } },
   'POST /v1/team/invitations': { resource: 'invitation', action: 'create',
     summary: async (x) => `Invite ${x.body?.email} as ${await roleName(x, x.body?.role === 'company_admin' ? undefined : x.body?.role_id)}` },
   'POST /v1/team/invitations/:id/resend': { resource: 'invitation', action: 'resend', target: id, summary: async (x) => `Send the invitation to ${await invitee(x)} again` },
@@ -95,6 +120,8 @@ const STAFF_APPROVAL: Record<string, Spec> = {
   'POST /v1/staff/agent-releases': { resource: 'agent_release', action: 'create',
     summary: async (x) => `Publish WorkBeat ${x.body?.version} for ${x.body?.platform === 'macos' ? 'Mac' : 'Windows'} and update every computer to it` },
   'POST /v1/staff/sensitive-domains': { resource: 'platform_sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a WorkBeat private site` },
+  'POST /v1/staff/sensitive-domains/import': { resource: 'platform_sensitive_domain', action: 'import',
+    summary: async (x) => `Import ${x.result?.data?.created ?? 0} WorkBeat private sites from a CSV file` },
   'DELETE /v1/staff/sensitive-domains/:id': { resource: 'platform_sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${(await one(x.c, 'SELECT pattern FROM platform_sensitive_domains WHERE id = $1', x.params.id)).pattern ?? 'a site'} as a WorkBeat private site` },
   'POST /v1/staff/invitations': { resource: 'staff_invitation', action: 'create', summary: async (x) => `Invite ${x.body?.email} to the WorkBeat staff` },

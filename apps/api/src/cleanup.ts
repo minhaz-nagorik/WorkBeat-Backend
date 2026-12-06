@@ -90,13 +90,35 @@ export async function cleanupJob(tx: JobTx, rows: Rows, remove: RemoveObject): P
       failing = gone.length ? 0 : failing + batch.value.length;
       if (failing >= LIMITS.cleanupScreenshotBatch) break shots;
       if (gone.length) {
-        const n = await tx(async (c) => (await c.query('DELETE FROM screenshots WHERE id = ANY($1::uuid[])', [gone])).rowCount);
+        const n = await tx(async (c) => {
+          await c.query("SELECT set_config('app.files_removed', 'on', true)"); // files already gone: the 0028 trigger queues none
+          return (await c.query('DELETE FROM screenshots WHERE id = ANY($1::uuid[])', [gone])).rowCount;
+        });
         if (!n) return { skipped: false, more: true };
         add(rows, 'screenshots', n.value);
       }
       if (batch.value.length < LIMITS.cleanupScreenshotBatch) break;
       after = batch.value[batch.value.length - 1].id;
     }
+  }
+  // Files of screenshot rows a cascade removed, a deleted employee's above all (delete-employees, 0028).
+  for (let failed = 0; ;) {
+    if (late()) return { skipped: false, more: true };
+    const batch = await tx(async (c) => (await c.query(
+      `SELECT storage_path AS id, storage_path, CASE WHEN has_thumb THEN 1 END AS thumb_bytes FROM storage_deletions
+        ORDER BY queued_at, storage_path OFFSET $1 LIMIT ${LIMITS.cleanupScreenshotBatch}`, [failed])).rows as
+        { id: string; storage_path: string; thumb_bytes: number | null }[]);
+    if (!batch) return { skipped: false, more: true };
+    if (!batch.value.length) break;
+    const gone = await removeAll(batch.value, remove);
+    add(rows, 'screenshot_delete_failed', batch.value.length - gone.length);
+    failed += batch.value.length - gone.length; // skipped this run, tried again next run
+    if (gone.length) {
+      const n = await tx(async (c) => (await c.query('DELETE FROM storage_deletions WHERE storage_path = ANY($1::text[])', [gone])).rowCount);
+      if (!n) return { skipped: false, more: true };
+      add(rows, 'screenshot_files', n.value);
+    } else break;
+    if (batch.value.length < LIMITS.cleanupScreenshotBatch) break;
   }
   return { skipped: false, more: false };
 }

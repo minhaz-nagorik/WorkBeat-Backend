@@ -113,7 +113,7 @@ export async function staffUser(c: Tx, req: FastifyRequest, opts: { authOnly?: b
 // An employee the caller may see: own company (RLS), and own team for a team-only role. Else 404.
 export async function employeeFor(c: Tx, u: User, id: string) {
   const { rows: [e] } = await c.query(
-    `SELECT id, name, email, department, manager_user_id, archived_at FROM employees
+    `SELECT id, name, email, department, manager_user_id FROM employees
       WHERE id = $1 AND (NOT $2 OR manager_user_id = $3)`,
     [idOrNone(id), u.team_only, u.id],
   );
@@ -121,8 +121,8 @@ export async function employeeFor(c: Tx, u: User, id: string) {
   return e;
 }
 
-// Employee IDs the caller's totals cover (a team-only role: own team only); archived employees are left out (usage-reports, dashboard-summary).
+// Employee IDs the caller's totals cover (a team-only role: own team only) (usage-reports, dashboard-summary).
 export async function scopeEmployeeIds(c: Tx, u: User): Promise<string[]> {
-  const { rows } = await c.query("SELECT id FROM employees WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2) AND archived_at IS NULL", [u.team_only, u.id]);
+  const { rows } = await c.query("SELECT id FROM employees WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2)", [u.team_only, u.id]);
   return rows.map((r) => r.id);
 }
