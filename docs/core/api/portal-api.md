@@ -294,7 +294,7 @@ Request (all optional):
 | timezone | string | no | known IANA name |
 
 Response `200`: the settings as in GET.
-Errors: `403 FORBIDDEN` (other roles; or `name` / `data_retention_days` in the body, named in `fields`, nothing changed: staff set them, B29); `422 VALIDATION_FAILED` (out of range, unknown zone). An `alert_email` in the body is ignored: there are no alert emails (B34).
+Errors: `403 FORBIDDEN` (other roles; or `name` / `data_retention_days` in the body, named in `fields`, nothing changed: staff set them, B29); `422 VALIDATION_FAILED` (out of range, unknown zone). An `alert_email` in the body is ignored, and the response never carries one: alerts are always sent instantly, every type, to company admins, by email and to Slack (`slack-alerts`).
 Notes: `slug` is not writable. An `idle_threshold_seconds` change raises `companies.policy_version`.
 
 ### `GET /v1/company/setup`

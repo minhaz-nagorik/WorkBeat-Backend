@@ -319,7 +319,10 @@ async function round4(admin: string, companyId: string) {
   expect(await call('GET', `/v1/hosts/resolve?host=x.${slug}.tryworkbeat.com`), 404, 'NOT_FOUND');
   ok('custom domain: admin sets, staff approve, only active resolves');
 
-  assert.deepEqual((await call('PATCH', '/v1/company/settings', admin, { alert_email: { roles: [], types: [], delivery: 'instant' } })).json.fields, ['alert_email.roles']);
+  const tz = expect(await call('GET', '/v1/company/settings', admin), 200).timezone;
+  const daily = expect(await call('PATCH', '/v1/company/settings', admin, { alert_email: { roles: ['company_admin'], types: [], delivery: 'daily' }, timezone: tz }), 200);
+  assert.ok(!('alert_email' in daily), 'alert settings not returned');
+  ok('alert settings: dropped from the body, never returned');
   const hook = 'https://hooks.slack.com/services/T0/B0/smoke';
   const withHook = await call('PATCH', '/v1/company/settings', admin, { slack_webhook_url: hook });
   assert.equal(expect(withHook, 200).slack_webhook_set, true); assert.ok(!JSON.stringify(withHook.json).includes('hooks.slack'), 'webhook never returned');
