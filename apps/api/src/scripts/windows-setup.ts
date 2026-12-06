@@ -27,13 +27,32 @@ export function setupVersion(path: string): string | null {
     const table = read(pe + 24 + optional, count * 40);
     for (let i = 0; i + 40 <= table.length; i += 40) {
       if (table.toString('latin1', i, i + 8).replace(/\0+$/, '') !== '.rsrc') continue;
-      const start = table.readUInt32LE(i + 20), size = table.readUInt32LE(i + 16);
-      return versionIn(read(start, size), start);
+      const va = table.readUInt32LE(i + 12), size = table.readUInt32LE(i + 16), start = table.readUInt32LE(i + 20);
+      const blob = versionResource(read(start, size), va);
+      return blob ? versionIn(blob) : null;
     }
     return null;
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * The VS_VERSIONINFO the resource directory names (type 16, its first name and language), as Windows reads it. A plain search
+ * of the section is not enough: a .NET single-file Setup still carries the runtime host's old version bytes before its own.
+ */
+export function versionResource(rsrc: Buffer, va: number): Buffer | null {
+  const entries = (dir: number) => {
+    if (dir + 16 > rsrc.length) return [];
+    const n = rsrc.readUInt16LE(dir + 12) + rsrc.readUInt16LE(dir + 14);
+    return Array.from({ length: n }, (_, k) => dir + 16 + k * 8).filter((e) => e + 8 <= rsrc.length)
+      .map((e) => ({ id: rsrc.readUInt32LE(e), to: rsrc.readUInt32LE(e + 4) }));
+  };
+  let node = entries(0).find((e) => e.id === 16)?.to; // RT_VERSION
+  for (let depth = 0; node !== undefined && node & 0x80000000 && depth < 2; depth++) node = entries(node & 0x7fffffff)[0]?.to;
+  if (node === undefined || node & 0x80000000 || node + 8 > rsrc.length) return null;
+  const at = rsrc.readUInt32LE(node) - va, size = rsrc.readUInt32LE(node + 4);
+  return at >= 0 && at + size <= rsrc.length ? rsrc.subarray(at, at + size) : null;
 }
 
 /** The value after the first `ProductVersion` key: a UTF-16 string, DWORD-aligned in the file. */
