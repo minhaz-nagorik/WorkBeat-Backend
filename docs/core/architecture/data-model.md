@@ -119,7 +119,7 @@ Unique open invite: `(company_id, email) WHERE accepted_at IS NULL AND revoked_a
 | custom_domain_status | text NULL | `pending` \| `active` \| `failed` |
 | custom_domain_token | text NULL | TXT `_workbeat.{domain}` = `verify-{token}` |
 | custom_domain_checked_at, custom_domain_verified_at | timestamptz NULL | |
-| alert_email | jsonb NOT NULL | unused: there are no alert emails (B34); kept until a migration drops it |
+| alert_email | jsonb NOT NULL | the column default (instant, every type, company admins), read by `tamperAlert`; no route writes it except removing a deleted role from `roles` |
 | timezone | text NOT NULL DEFAULT 'UTC' | IANA name; bounds days in reports (B19, 0002) |
 | setup_completed_steps | text[] NOT NULL DEFAULT '{}' | onboarding checklist |
 | created_at, updated_at | timestamptz NOT NULL | |

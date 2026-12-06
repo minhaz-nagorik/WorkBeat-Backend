@@ -11,21 +11,16 @@ import { Storage } from '../storage';
 import { clearSummaries } from '../usage';
 import { isBareHost } from './policy.controller';
 
-const EVENT_TYPES = ['process_restart', 'hosts_modified', 'config_changed', 'clock_tampered', 'permission_revoked', 'offline', 'duplicate_device_id', 'synthetic_input'] as const;
 // name and data_retention_days are set by staff (staff-companies); a company admin sending them gets 403.
 const STAFF_FIELDS = ['name', 'data_retention_days'];
 const settingsPatch = z.object({
   idle_threshold_seconds: z.number().int().min(60).max(3600).optional(),
-  alert_email: z.object({
-    roles: z.array(z.union([z.literal('company_admin'), z.string().uuid()])).min(1), // 'company_admin' or a role id
-    types: z.array(z.enum(EVENT_TYPES)),
-    delivery: z.enum(['instant', 'hourly', 'daily']),
-  }).optional(),
+  // No alert_email: alerts are always instant, every type, to company admins (company-settings). One in the body is dropped.
   timezone: z.string().min(1).max(64).optional(), // checked by companies_timezone_check → 422
   // Only Slack's own host, so the API never posts to an address an admin picks (slack-alerts). null removes it.
   slack_webhook_url: z.string().max(500).regex(/^https:\/\/hooks\.slack\.com\/services\/[\w/-]+$/).nullable().optional(),
 });
-const SETTINGS = 'name, slug, data_retention_days, idle_threshold_seconds, alert_email, timezone, slack_webhook_ciphertext IS NOT NULL AS slack_webhook_set';
+const SETTINGS = 'name, slug, data_retention_days, idle_threshold_seconds, timezone, slack_webhook_ciphertext IS NOT NULL AS slack_webhook_set';
 const SEATS_USED = '(SELECT count(*)::int FROM devices WHERE company_id = app_company_id() AND deactivated_at IS NULL AND released_at IS NULL)';
 const DOWNLOAD_URL_SECONDS = 15 * 60;
 const CNAME_TARGET = 'proxy.tryworkbeat.com';
@@ -111,11 +106,10 @@ export class CompanyController {
       const b = parse(settingsPatch, raw, 422);
       const { rows: [old] } = await c.query('SELECT timezone FROM companies WHERE id = app_company_id()');
       const { rows: [r] } = await c.query(
-        `UPDATE companies SET idle_threshold_seconds = coalesce($1, idle_threshold_seconds), alert_email = coalesce($2, alert_email),
-                timezone = coalesce($3, timezone),
-                slack_webhook_ciphertext = CASE WHEN $4 THEN $5::bytea ELSE slack_webhook_ciphertext END
+        `UPDATE companies SET idle_threshold_seconds = coalesce($1, idle_threshold_seconds), timezone = coalesce($2, timezone),
+                slack_webhook_ciphertext = CASE WHEN $3 THEN $4::bytea ELSE slack_webhook_ciphertext END
           WHERE id = app_company_id() RETURNING ${SETTINGS}`,
-        [b.idle_threshold_seconds ?? null, b.alert_email ? JSON.stringify(b.alert_email) : null, b.timezone ?? null,
+        [b.idle_threshold_seconds ?? null, b.timezone ?? null,
          b.slack_webhook_url !== undefined, b.slack_webhook_url ? encrypt(b.slack_webhook_url, config().SECRETS_ENCRYPTION_KEY) : null],
       );
       if (r.timezone !== old.timezone) await clearSummaries(c); // days moved: rebuilt by /cron/usage-summary (B28)
