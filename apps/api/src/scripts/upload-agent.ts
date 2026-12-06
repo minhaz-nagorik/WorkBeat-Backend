@@ -4,7 +4,8 @@
 // One package per platform serves every computer of it (B41). On Windows that is WorkBeat Setup, which carries the
 // x64 and ARM64 MSIs and installs the one for the PC's own architecture (B43). A Mac Setup kit carries the agent package (Mac
 // CHANGELOG 140): the package goes to agents/ for updates and the kit to setup/WorkBeat-Setup-mac.zip for new
-// installs, so one upload serves both. The package key is never replaced (agents refuse any other hash); the kit
+// installs, so one upload serves both; WorkBeatSetup.exe likewise goes to agents/ and, zipped, to setup/WorkBeat-Setup-windows.zip.
+// Its own version (ProductVersion) must equal <x.y.z>, as a Mac package's must. The package key is never replaced (agents refuse any other hash); the kit
 // key is, each release. On a Mac the build's own version must equal <x.y.z>, or the agent would install it again
 // and again. The package must also pass the Mac agent's own check (Developer ID Installer of MAC_TEAM_ID, notarized;
 // Mac CHANGELOG 143), or every Mac would refuse it and the version would be spent. Uses the API's R2 keys from .env;
@@ -15,6 +16,7 @@ import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { presign } from '../storage';
+import { setupVersion, WINDOWS_KIT_KEY, zipSetup } from './windows-setup';
 
 const [file, platform, version, extra] = process.argv.slice(2);
 const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeatSetup.exe> windows <x.y.z>';
@@ -116,14 +118,23 @@ async function main() {
       const inside = packageVersion(pkg, work);
       if (inside !== version) throw new Error(`the package installs ${inside}, not ${version}: rebuild with agentVersion ${version}`);
       checkMacSignature(pkg);
+    } else {
+      // The agent installs only a Setup newer than itself: a Setup built as another version would be refused by every PC.
+      const inside = setupVersion(file);
+      if (inside !== version) throw new Error(`WorkBeatSetup.exe is version ${inside ?? 'unknown'}, not ${version}: rebuild with build.ps1 -Version ${version}`);
     }
     await put(pkg, key, 'application/octet-stream');
     if (kit) await put(file, MAC_KIT_KEY, 'application/zip');
+    if (platform === 'windows') { // The website's download (public-setup-kits): the same Setup, zipped.
+      const zip = join(work, 'WorkBeat-Setup-windows.zip');
+      await zipSetup(file, zip);
+      await put(zip, WINDOWS_KIT_KEY, 'application/zip');
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
   console.log(`Now publish ${platform} ${version} in WorkBeat Admin → Agent releases.` +
-    (kit ? ' New Macs installed with Setup already get it.' : ''));
+    (kit || platform === 'windows' ? ' New installs from the website already get it.' : ''));
 }
 
 if (require.main === module) main().catch((err) => { console.error(err.message); process.exit(1); });

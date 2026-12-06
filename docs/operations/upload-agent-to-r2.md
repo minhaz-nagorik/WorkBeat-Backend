@@ -43,7 +43,7 @@ kit zip or an MSI alone.
 
 ## 2. Upload
 
-From the backend, on a Mac, with its own R2 keys in `apps/api/.env`:
+From the backend, with its own R2 keys in `apps/api/.env` (on a Mac for a Mac build; any OS for Windows):
 
 ```bash
 cd WorkBeat-Backend/apps/api
@@ -63,11 +63,17 @@ pnpm upload-agent /path/to/WorkBeatSetup.exe windows 1.4.0
 The kit key is replaced on every release; the package key never is. The kit goes live for new installs
 as soon as it is uploaded, before the version is published: a new Mac then starts on it.
 
+**Windows works the same way from the exe alone.** The command uploads `WorkBeatSetup.exe` to
+`agents/windows/{version}/WorkBeatSetup.exe` for existing PCs, then zips it (the exe alone, stored) and uploads the zip
+to `setup/WorkBeat-Setup-windows.zip`, the website's download for new PCs. It runs on any OS.
+
 The command refuses:
 
 - a version already in R2;
 - a package whose own version (set from `agentVersion` by `build-pkg.sh`) is not the version typed, since
   such a build would be installed three times on every Mac and then given up (`install_gave_up`);
+- a `WorkBeatSetup.exe` whose `ProductVersion` (set by `build.ps1 -Version`) is not the version typed: every PC
+  would refuse it as not newer and stay outdated;
 - a Mac package that is not signed with WorkBeat's Developer ID Installer certificate (team `37Q2WF67T5`)
   or not notarized: it runs the same `pkgutil` and `spctl` checks as the Mac agent, so a package every Mac
   would refuse is never uploaded and no version is spent on it;
