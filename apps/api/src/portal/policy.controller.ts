@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ADMIN, idOrNone, NO_COMPANY_ROLE, portalUser } from '../auth';
 import { ApiError, Db, parse, Tx } from '../core';
-import { checkLines, importLines, refuse } from './csv-import';
+import { checkLines, departmentList, importLines, refuse } from './csv-import';
 
 const NOTICE_MAX = 10_000;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -40,15 +40,18 @@ const keys = async (c: Tx, sql: string) => new Set((await c.query(sql)).rows.map
 async function checkProductivity(c: Tx, body: unknown) {
   const taken = await keys(c, `SELECT lower(btrim(coalesce(department, ''))) || '|' || match_type || '|' || lower(pattern) AS k
     FROM productivity_rules WHERE company_id = app_company_id()`);
-  return checkLines(importLines(body, 'type'), ([type = '', raw = '', cat = '', dept = '']) => {
+  return checkLines(importLines(body, 'type'), (cells) => {
+    const [type = '', raw = '', cat = ''] = cells, depts = departmentList(cells, 3);
     const t = type.toLowerCase(), match = t === 'app' ? 'app' : t === 'website' || t === 'domain' ? 'domain' : null;
     const pattern = match === 'domain' ? raw.toLowerCase() : raw, category = cat.toLowerCase(), reasons: string[] = [];
     if (!match) reasons.push('type_invalid');
     if (!pattern) reasons.push('pattern_required');
     else if (pattern.length > 512 || (match === 'domain' && !isBareHost(pattern))) reasons.push('pattern_invalid');
     if (!CATEGORIES.includes(category)) reasons.push('category_invalid');
-    if (dept.length > 200) reasons.push('department_invalid');
-    return { row: { match_type: match, pattern, category, department: dept || null }, key: `${dept.toLowerCase()}|${match}|${pattern.toLowerCase()}`, reasons };
+    if (depts.some((d) => d.length > 200)) reasons.push('department_invalid');
+    const scope = depts.length ? depts : [null]; // one rule per department, or one for the whole company
+    return { row: scope.map((department) => ({ match_type: match, pattern, category, department })),
+      key: scope.map((d) => `${(d ?? '').toLowerCase()}|${match}|${pattern.toLowerCase()}`), reasons };
   }, taken);
 }
 
@@ -59,23 +62,26 @@ async function checkBlock(c: Tx, body: unknown) {
     "SELECT lower(pattern) AS pattern, lower(btrim(coalesce(department, ''))) AS dept FROM block_rules WHERE company_id = app_company_id() AND type = 'domain'");
   const taken = new Set(existing.map((r) => `${r.dept}|${r.pattern}`));
   const csv = importLines(body, 'website');
-  const deptOf = (cells: string[]) => (cells[2] ?? '').toLowerCase();
+  const deptsOf = (cells: string[]) => departmentList(cells, 2);
   // Per site: does it have a company line or rule ('') and a department line or rule ('d')?
   const scopes = new Map<string, Set<string>>();
   const note = (pattern: string, dept: string) => scopes.set(pattern, (scopes.get(pattern) ?? new Set()).add(dept ? 'd' : ''));
   existing.forEach((r) => note(r.pattern, r.dept));
-  csv.forEach((l) => note((l[0] ?? '').toLowerCase(), deptOf(l)));
-  const checked = checkLines(csv, ([raw = '', reason = '', dept = '']) => {
+  csv.forEach((l) => note((l[0] ?? '').toLowerCase(), deptsOf(l).length ? 'd' : ''));
+  const checked = checkLines(csv, (cells) => {
+    const [raw = '', reason = ''] = cells, depts = deptsOf(cells);
     const pattern = raw.toLowerCase(), reasons: string[] = [];
     if (!pattern) reasons.push('pattern_required');
     else if (!isBareHost(pattern)) reasons.push('pattern_invalid');
     else if (scopes.get(pattern)!.size > 1) reasons.push('scope_mixed');
     if (reason.length > 500) reasons.push('reason_too_long');
-    if (dept.length > 200) reasons.push('department_invalid');
-    return { row: { type: 'domain', pattern, reason: reason || null, department: dept || null }, key: `${dept.toLowerCase()}|${pattern}`, reasons };
+    if (depts.some((d) => d.length > 200)) reasons.push('department_invalid');
+    const scope = depts.length ? depts : [null]; // one rule per department, or one for the whole company
+    return { row: scope.map((department) => ({ type: 'domain', pattern, reason: reason || null, department })),
+      key: scope.map((d) => `${(d ?? '').toLowerCase()}|${pattern}`), reasons };
   }, taken);
   const known = await keys(c, "SELECT DISTINCT lower(btrim(department)) AS k FROM employees WHERE company_id = app_company_id() AND department IS NOT NULL");
-  const warnings = csv.flatMap((l, i) => (deptOf(l) && !known.has(deptOf(l)) ? [{ line: i + 1, reasons: ['department_unknown'] }] : []));
+  const warnings = csv.flatMap((l, i) => (deptsOf(l).some((d) => !known.has(d.toLowerCase())) ? [{ line: i + 1, reasons: ['department_unknown'] }] : []));
   return { ...checked, warnings };
 }
 

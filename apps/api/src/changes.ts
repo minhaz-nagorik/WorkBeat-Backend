@@ -35,7 +35,7 @@ const APPROVAL: Record<string, Spec> = {
   'PATCH /v1/employees/:id': { resource: 'employee', action: 'update', target: id, summary: async (x) => `Change the details of ${await emp(x)}` },
   'POST /v1/productivity-rules/import': { resource: 'productivity_rule', action: 'import',
     summary: async (x) => `Import ${x.result?.data?.created ?? 0} productivity rules from a CSV file` },
-  'POST /v1/block-rules/import': { resource: 'block_rule', action: 'import', summary: async (x) => `Import ${x.result?.data?.created ?? 0} blocked websites from a CSV file` },
+  'POST /v1/block-rules/import': { resource: 'block_rule', action: 'import', summary: async (x) => `Import ${x.result?.data?.created ?? 0} block rules from a CSV file` }, // one per website and department
   'POST /v1/sensitive-domains/import': { resource: 'sensitive_domain', action: 'import',
     summary: async (x) => `Import ${x.result?.data?.created ?? 0} private sites from a CSV file` },
   'POST /v1/employees/delete': { resource: 'employee', action: 'delete', summary: async (x) => {

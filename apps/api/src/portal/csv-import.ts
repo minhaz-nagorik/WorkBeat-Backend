@@ -35,21 +35,32 @@ export function importLines(body: unknown, header: string): string[][] {
   return csv;
 }
 
-export type Checked<T> = { row: T; key: string; reasons: string[] };
+// A line gives one row and key, or several (a department list: one rule per department, policy-import-department-lists).
+export type Checked<T> = { row: T | T[]; key: string | string[]; reasons: string[] };
 
-// Lines are 1-based data rows. `repeated` = the same key twice in the file; `exists` = the key is in `taken`.
+// Lines are 1-based data rows. `repeated` = one of a line's keys twice in the file; `exists` = one is in `taken`.
 export function checkLines<T>(csv: string[][], read: (cells: string[]) => Checked<T>, taken: Set<string>) {
-  const lines = csv.map(read);
+  const lines = csv.map(read).map((l) => ({ ...l, keys: ([] as string[]).concat(l.key).filter(Boolean) }));
   const count = new Map<string, number>();
-  lines.forEach((l) => l.key && count.set(l.key, (count.get(l.key) ?? 0) + 1));
+  lines.forEach((l) => l.keys.forEach((k) => count.set(k, (count.get(k) ?? 0) + 1)));
   const invalid: { line: number; reasons: string[] }[] = [];
   lines.forEach((l, i) => {
     const reasons = [...l.reasons];
-    if (!reasons.length && count.get(l.key)! > 1) reasons.push('repeated');
-    if (!reasons.length && taken.has(l.key)) reasons.push('exists');
+    if (!reasons.length && l.keys.some((k) => count.get(k)! > 1)) reasons.push('repeated');
+    if (!reasons.length && l.keys.some((k) => taken.has(k))) reasons.push('exists');
     if (reasons.length) invalid.push({ line: i + 1, reasons });
   });
-  return { rows: lines.map((l) => l.row), invalid };
+  return { rows: lines.flatMap((l) => (Array.isArray(l.row) ? l.row : [l.row])), invalid };
+}
+
+// The departments of a line (policy-import-department-lists): the department cell and any cells after it, split on
+// commas, so both "Sales, Marketing" in quotes and an unquoted Sales, Marketing work. Trimmed, empty dropped, and a
+// name repeated in any case kept once. None = the whole company.
+export function departmentList(cells: string[], from: number): string[] {
+  const seen = new Map<string, string>();
+  for (const d of cells.slice(from).join(',').split(',').map((x) => x.trim()).filter(Boolean))
+    if (!seen.has(d.toLowerCase())) seen.set(d.toLowerCase(), d);
+  return [...seen.values()];
 }
 
 export const refuse = (invalid: { line: number; reasons: string[] }[]) => {

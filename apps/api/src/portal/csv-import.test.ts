@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLines, importLines } from './csv-import';
+import { checkLines, departmentList, importLines } from './csv-import';
 
 const read = ([p = '']: string[]) => ({ row: { p }, key: p.toLowerCase(), reasons: p ? [] : ['pattern_required'] });
 
@@ -17,4 +17,20 @@ test('a line is repeated, already listed, or wrong; lines are 1-based', () => {
     { line: 1, reasons: ['repeated'] }, { line: 2, reasons: ['repeated'] },
     { line: 3, reasons: ['exists'] }, { line: 4, reasons: ['pattern_required'] },
   ]);
+});
+
+test('a department cell lists several departments, quoted or spilling into later cells', () => {
+  assert.deepEqual(departmentList(['website', 'a.com', 'productive', 'Sales, Marketing'], 3), ['Sales', 'Marketing']);
+  assert.deepEqual(departmentList(['website', 'a.com', 'productive', 'Sales', ' Marketing '], 3), ['Sales', 'Marketing']);
+  assert.deepEqual(departmentList(['a.com', '', 'Sales,, sales ,Support,'], 2), ['Sales', 'Support']);
+  assert.deepEqual(departmentList(['a.com', 'reason'], 2), []);
+});
+
+test('a line with several departments gives a row and key each, and clashes on any of them', () => {
+  const multi = ([p = '', ...ds]: string[]) => ({ row: ds.map((d) => ({ p, d })), key: ds.map((d) => `${d}|${p}`), reasons: [] });
+  const { rows, invalid } = checkLines([['a.com', 'sales', 'support'], ['a.com', 'hr'], ['b.com', 'hr', 'sales']], multi, new Set(['sales|b.com']));
+  assert.equal(rows.length, 5);
+  assert.deepEqual(invalid, [{ line: 3, reasons: ['exists'] }]);
+  const again = checkLines([['a.com', 'sales', 'support'], ['a.com', 'support']], multi, new Set());
+  assert.deepEqual(again.invalid, [{ line: 1, reasons: ['repeated'] }, { line: 2, reasons: ['repeated'] }]);
 });

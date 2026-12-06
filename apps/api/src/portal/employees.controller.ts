@@ -13,9 +13,13 @@ import { IMPORT_MAX_ROWS, parseCsv } from './csv-import';
 // Fallback for agents that do not report input: a 10-minute bucket is closed by the next sample and
 // sent with the next 10-minute sync, so a working employee's newest one can be ~31 minutes old.
 const BUCKET_LOOKBACK_MINUTES = 35;
+// active-after-install: the first heartbeat (at enrollment) comes before the helper's first sample, so a new device has
+// no input report for up to a heartbeat interval and no bucket for up to a sync; 15 minutes covers both.
+const NEW_DEVICE_MINUTES = 15;
 // presence (employee-directory): paused > no_device > offline (no live device online) >
 // active (an online device is active) > idle. A live binding is a device not released. A device is active when its latest heartbeat reported input within the idle threshold,
-// or, when it reported none (last_input_at NULL), when one of its own recent buckets has active samples.
+// or, when it reported none (last_input_at NULL), when it enrolled in the last NEW_DEVICE_MINUTES or one of its own recent
+// buckets has active samples.
 async function withPresence(c: Tx, rows: any[]) {
   if (!rows.length) return rows;
   const ids = rows.map((r) => r.id);
@@ -32,9 +36,10 @@ async function withPresence(c: Tx, rows: any[]) {
       WHERE d.company_id = app_company_id() AND d.employee_id = ANY ($1) AND d.released_at IS NULL
         AND CASE WHEN d.last_input_at IS NOT NULL
                  THEN d.last_input_at >= d.last_heartbeat_at - make_interval(secs => co.idle_threshold_seconds)
-                 ELSE EXISTS (SELECT 1 FROM activity_buckets b WHERE b.company_id = d.company_id AND b.device_id = d.id
+                 ELSE d.enrolled_at > now() - make_interval(mins => $3)
+                   OR EXISTS (SELECT 1 FROM activity_buckets b WHERE b.company_id = d.company_id AND b.device_id = d.id
                                AND b.bucket_start > now() - make_interval(mins => $2) AND b.active_samples > b.synthetic_samples) END`,
-    [ids, BUCKET_LOOKBACK_MINUTES],
+    [ids, BUCKET_LOOKBACK_MINUTES, NEW_DEVICE_MINUTES],
   );
   const active = new Set(act.map((a) => a.id));
   const devs = await listDevices(c, 'd.employee_id = ANY ($1) AND d.released_at IS NULL', [ids]);
@@ -207,6 +212,11 @@ export class EmployeesController {
       const { rows } = await c.query('SELECT id FROM employees WHERE id = ANY($1::uuid[]) AND (NOT $2 OR manager_user_id = $3)', [ids, u.team_only, u.id]);
       if (rows.length !== ids.length) throw new ApiError(404, 'NOT_FOUND', 'Employee not found');
       await c.query('UPDATE devices SET released_at = now() WHERE employee_id = ANY($1::uuid[]) AND released_at IS NULL', [ids]);
+      // Their enrollment tokens go with them (CASCADE). A device changed above in this transaction gets its token reference
+      // re-checked when the employee is unlinked, after the token is already gone (23503), so drop the reference first:
+      // the same NULL that ON DELETE SET NULL would leave.
+      await c.query(`UPDATE devices SET enrollment_token_id = NULL
+                      WHERE enrollment_token_id IN (SELECT id FROM enrollment_tokens WHERE employee_id = ANY($1::uuid[]))`, [ids]);
       await c.query('DELETE FROM employees WHERE id = ANY($1::uuid[])', [ids]);
       return { data: { deleted: ids.length } };
     });
