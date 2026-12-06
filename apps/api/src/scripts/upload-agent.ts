@@ -4,7 +4,7 @@
 // One package per platform serves every computer of it (B41). On Windows that is WorkBeat Setup, which carries the
 // x64 and ARM64 MSIs and installs the one for the PC's own architecture (B43). A Mac Setup kit carries the agent package (Mac
 // CHANGELOG 140): the package goes to agents/ for updates and the kit to setup/WorkBeat-Setup-mac.zip for new
-// installs, so one upload serves both; WorkBeatSetup.exe likewise goes to agents/ and, zipped, to setup/WorkBeat-Setup-windows.zip.
+// installs, so one upload serves both; WorkBeatSetup.exe likewise goes to agents/ and, zipped with the WorkBeatUninstaller.exe beside it, to setup/WorkBeat-Setup-windows.zip.
 // Its own version (ProductVersion) must equal <x.y.z>, as a Mac package's must. The package key is never replaced (agents refuse any other hash); the kit
 // key is, each release. On a Mac the build's own version must equal <x.y.z>, or the agent would install it again
 // and again. The package must also pass the Mac agent's own check (Developer ID Installer of MAC_TEAM_ID, notarized;
@@ -14,9 +14,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { presign } from '../storage';
-import { setupVersion, WINDOWS_KIT_KEY, zipSetup } from './windows-setup';
+import { setupVersion, WINDOWS_KIT_ENTRY, WINDOWS_KIT_KEY, WINDOWS_UNINSTALLER, zipSetup } from './windows-setup';
 
 const [file, platform, version, extra] = process.argv.slice(2);
 const usage = 'usage: pnpm upload-agent <Setup .zip | .pkg> macos <x.y.z> | pnpm upload-agent <WorkBeatSetup.exe> windows <x.y.z>';
@@ -103,6 +103,9 @@ async function main() {
   const name = platform === 'macos' ? 'WorkBeat.pkg' : 'WorkBeatSetup.exe';
   const ext = platform === 'macos' ? '.pkg' : '.exe';
   if (!kit && !lower.endsWith(ext)) throw new Error(platform === 'macos' ? 'macos needs the Setup kit .zip or a .pkg' : 'windows needs WorkBeatSetup.exe');
+  // The website's Windows kit also carries the Uninstaller, from the Setup's own folder: refuse before uploading anything.
+  const uninstaller = join(dirname(file), WINDOWS_UNINSTALLER);
+  if (platform === 'windows' && !existsSync(uninstaller)) throw new Error(`${WINDOWS_UNINSTALLER} must be beside ${file}: the website's kit ships both`);
   const key = `agents/${platform}/${version}/${name}`; // packagePath in staff.controller.ts
   if (await exists(key)) throw new Error(`${key} already exists: build with a new version number`);
 
@@ -125,9 +128,9 @@ async function main() {
     }
     await put(pkg, key, 'application/octet-stream');
     if (kit) await put(file, MAC_KIT_KEY, 'application/zip');
-    if (platform === 'windows') { // The website's download (public-setup-kits): the same Setup, zipped.
+    if (platform === 'windows') { // The website's download (public-setup-kits): the same Setup and the Uninstaller, zipped.
       const zip = join(work, 'WorkBeat-Setup-windows.zip');
-      await zipSetup(file, zip);
+      await zipSetup([{ path: file, name: WINDOWS_KIT_ENTRY }, { path: uninstaller, name: WINDOWS_UNINSTALLER }], zip);
       await put(zip, WINDOWS_KIT_KEY, 'application/zip');
     }
   } finally {
