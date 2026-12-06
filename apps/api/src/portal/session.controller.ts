@@ -234,8 +234,10 @@ export class SessionController {
       const b = parse(z.object({ email }).and(roleChoice), raw);
       await assertRole(c, roleIdOf(b));
       if ((await c.query('SELECT email_has_user($1) AS taken', [b.email])).rows[0].taken) throw new ApiError(409, 'CONFLICT', 'This email already has an account');
+      // A new invitation replaces an open one to the same email (invitations_one_open).
+      await c.query('UPDATE invitations SET revoked_at = now() WHERE company_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL', [u.company_id, b.email]);
       const t = token('wbi_');
-      const { rows: [inv] } = await c.query( // invitations_one_open → 23505 → 409 CONFLICT
+      const { rows: [inv] } = await c.query( // a concurrent invite → invitations_one_open → 23505 → 409 CONFLICT
         `INSERT INTO invitations (company_id, email, role, role_id, token_hash, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7)) RETURNING id, email, role, role_id, expires_at`,
         [u.company_id, b.email, b.role, roleIdOf(b), sha256(t), u.id, INVITATION_DAYS],
