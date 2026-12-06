@@ -4,6 +4,7 @@ import { closeSync, createReadStream, openSync, readSync, writeSync } from 'node
 
 export const WINDOWS_KIT_KEY = 'setup/WorkBeat-Setup-windows.zip'; // SETUP_KITS in install.controller.ts
 export const WINDOWS_KIT_ENTRY = 'WorkBeatSetup.exe';
+export const WINDOWS_UNINSTALLER = 'WorkBeatUninstaller.exe'; // shipped beside Setup in the kit
 
 const PRODUCT_VERSION = Buffer.from('ProductVersion\0', 'utf16le');
 
@@ -83,31 +84,37 @@ async function crc32(path: string): Promise<{ crc: number; size: number }> {
   return { crc: (crc ^ -1) >>> 0, size };
 }
 
-/** Writes `zip`, holding `exe` alone as `WorkBeatSetup.exe`, stored (the MSIs inside barely compress). Under 4 GB only. */
-export async function zipSetup(exe: string, zip: string, date = new Date()): Promise<void> {
-  const { crc, size } = await crc32(exe);
-  if (size >= 0xffffffff) throw new Error('WorkBeatSetup.exe is too large for a zip without Zip64');
-  const name = Buffer.from(WINDOWS_KIT_ENTRY, 'latin1');
+/** Writes `zip`, holding each file under its name, stored (the MSIs inside barely compress). Under 4 GB in all. */
+export async function zipSetup(files: { path: string; name: string }[], zip: string, date = new Date()): Promise<void> {
   const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
   const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
-  const common = (b: Buffer, at: number) => { // version needed, flags, method, time, date, crc, sizes, name length
-    b.writeUInt16LE(20, at); b.writeUInt16LE(0, at + 2); b.writeUInt16LE(0, at + 4); b.writeUInt16LE(time, at + 6);
-    b.writeUInt16LE(day, at + 8); b.writeUInt32LE(crc, at + 10); b.writeUInt32LE(size, at + 14); b.writeUInt32LE(size, at + 18);
-    b.writeUInt16LE(name.length, at + 22);
-  };
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0); common(local, 4);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); common(central, 6);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(local.length + name.length + size, 16);
-
   const fd = openSync(zip, 'w');
   try {
-    writeSync(fd, local); writeSync(fd, name);
-    for await (const chunk of createReadStream(exe) as AsyncIterable<Buffer>) writeSync(fd, chunk);
-    writeSync(fd, central); writeSync(fd, name); writeSync(fd, end);
+    const centrals: Buffer[] = [];
+    let offset = 0;
+    for (const f of files) {
+      const { crc, size } = await crc32(f.path);
+      const name = Buffer.from(f.name, 'latin1');
+      if (offset + 30 + name.length + size >= 0xffffffff) throw new Error('the Windows kit is too large for a zip without Zip64');
+      const common = (b: Buffer, at: number) => { // version needed, flags, method, time, date, crc, sizes, name length
+        b.writeUInt16LE(20, at); b.writeUInt16LE(0, at + 2); b.writeUInt16LE(0, at + 4); b.writeUInt16LE(time, at + 6);
+        b.writeUInt16LE(day, at + 8); b.writeUInt32LE(crc, at + 10); b.writeUInt32LE(size, at + 14); b.writeUInt32LE(size, at + 18);
+        b.writeUInt16LE(name.length, at + 22);
+      };
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); common(local, 4);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); common(central, 6); central.writeUInt32LE(offset, 42);
+      centrals.push(central, name);
+      writeSync(fd, local); writeSync(fd, name);
+      for await (const chunk of createReadStream(f.path) as AsyncIterable<Buffer>) writeSync(fd, chunk);
+      offset += local.length + name.length + size;
+    }
+    const directory = Buffer.concat(centrals);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+    end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
+    writeSync(fd, directory); writeSync(fd, end);
   } finally {
     closeSync(fd);
   }

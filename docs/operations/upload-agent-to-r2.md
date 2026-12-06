@@ -63,9 +63,10 @@ pnpm upload-agent /path/to/WorkBeatSetup.exe windows 1.4.0
 The kit key is replaced on every release; the package key never is. The kit goes live for new installs
 as soon as it is uploaded, before the version is published: a new Mac then starts on it.
 
-**Windows works the same way from the exe alone.** The command uploads `WorkBeatSetup.exe` to
-`agents/windows/{version}/WorkBeatSetup.exe` for existing PCs, then zips it (the exe alone, stored) and uploads the zip
-to `setup/WorkBeat-Setup-windows.zip`, the website's download for new PCs. It runs on any OS.
+**Windows works the same way from the exe.** Keep `WorkBeatUninstaller.exe` in the same folder as
+`WorkBeatSetup.exe`. The command uploads `WorkBeatSetup.exe` to `agents/windows/{version}/WorkBeatSetup.exe` for
+existing PCs, then zips it together with `WorkBeatUninstaller.exe` (stored) and uploads the zip to
+`setup/WorkBeat-Setup-windows.zip`, the website's download for new PCs. It runs on any OS.
 
 The command refuses:
 
@@ -78,6 +79,7 @@ The command refuses:
   or not notarized: it runs the same `pkgutil` and `spctl` checks as the Mac agent, so a package every Mac
   would refuse is never uploaded and no version is spent on it;
 - a `.zip` that is not a Setup kit.
+- a `WorkBeatSetup.exe` with no `WorkBeatUninstaller.exe` beside it, before uploading anything.
 
 It prints the size and SHA-256 of what it uploaded. Then tell the admin the platform and version.
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import * as zlib from 'node:zlib';
-import { setupVersion, versionIn, versionResource, WINDOWS_KIT_ENTRY, zipSetup } from './scripts/windows-setup';
+import { setupVersion, versionIn, versionResource, WINDOWS_KIT_ENTRY, WINDOWS_UNINSTALLER, zipSetup } from './scripts/windows-setup';
 
 // A version resource String: the key, padding to a DWORD in the file, then the value.
 const entry = (value: string, offset: number) => {
@@ -52,26 +52,36 @@ test('a real Windows exe yields its own version', { skip: process.platform !== '
   assert.equal(setupVersion(process.execPath), process.versions.node);
 });
 
-test('the kit is a stored zip holding WorkBeatSetup.exe alone, byte for byte', async () => {
+test('the kit is a stored zip holding Setup and the Uninstaller, byte for byte', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wb-zip-'));
   try {
-    const data = Buffer.from(Array.from({ length: 70_000 }, (_, i) => (i * 31) % 251));
-    writeFileSync(join(dir, 'in.exe'), data);
-    await zipSetup(join(dir, 'in.exe'), join(dir, 'kit.zip'), new Date(2026, 11, 6, 15, 30, 10));
+    const setup = Buffer.from(Array.from({ length: 70_000 }, (_, i) => (i * 31) % 251));
+    const uninstaller = Buffer.from(Array.from({ length: 5_003 }, (_, i) => (i * 7) % 253));
+    writeFileSync(join(dir, 'a.exe'), setup);
+    writeFileSync(join(dir, 'b.exe'), uninstaller);
+    await zipSetup([{ path: join(dir, 'a.exe'), name: WINDOWS_KIT_ENTRY }, { path: join(dir, 'b.exe'), name: WINDOWS_UNINSTALLER }],
+      join(dir, 'kit.zip'), new Date(2026, 11, 6, 15, 30, 10));
     const zip = readFileSync(join(dir, 'kit.zip'));
-    const name = Buffer.from(WINDOWS_KIT_ENTRY);
 
-    assert.equal(zip.readUInt32LE(0), 0x04034b50);
-    assert.equal(zip.readUInt16LE(8), 0); // stored
-    const crc = (zlib as any).crc32 ? (zlib as any).crc32(data) >>> 0 : zip.readUInt32LE(14);
-    assert.equal(zip.readUInt32LE(14), crc);
-    assert.equal(zip.readUInt32LE(18), data.length);
-    assert.deepEqual(zip.subarray(30, 30 + name.length), name);
-    assert.deepEqual(zip.subarray(30 + name.length, 30 + name.length + data.length), data);
     const end = zip.length - 22;
     assert.equal(zip.readUInt32LE(end), 0x06054b50);
-    assert.equal(zip.readUInt16LE(end + 10), 1);
-    assert.equal(zip.readUInt32LE(zip.readUInt32LE(end + 16)), 0x02014b50); // the central directory is where the end says
+    assert.equal(zip.readUInt16LE(end + 10), 2);
+    let at = zip.readUInt32LE(end + 16); // the central directory is where the end says
+    assert.equal(at + zip.readUInt32LE(end + 12), end);
+    for (const [name, data] of [[WINDOWS_KIT_ENTRY, setup], [WINDOWS_UNINSTALLER, uninstaller]] as const) {
+      assert.equal(zip.readUInt32LE(at), 0x02014b50);
+      const nameLength = zip.readUInt16LE(at + 28);
+      assert.equal(zip.toString('latin1', at + 46, at + 46 + nameLength), name);
+      const local = zip.readUInt32LE(at + 42);
+      assert.equal(zip.readUInt32LE(local), 0x04034b50);
+      assert.equal(zip.readUInt16LE(local + 8), 0); // stored
+      const crc = (zlib as any).crc32 ? (zlib as any).crc32(data) >>> 0 : zip.readUInt32LE(local + 14);
+      assert.equal(zip.readUInt32LE(local + 14), crc);
+      assert.equal(zip.readUInt32LE(local + 18), data.length);
+      const body = local + 30 + zip.readUInt16LE(local + 26);
+      assert.deepEqual(zip.subarray(body, body + data.length), data);
+      at += 46 + nameLength;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
