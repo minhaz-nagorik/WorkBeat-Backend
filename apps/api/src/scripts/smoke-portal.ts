@@ -504,8 +504,9 @@ async function main() {
   ok('block rules (domain, regex → url), sensitive domains, productivity rules, notice read only');
 
   // licence, settings, setup
-  expect(await call('GET', '/v1/license', it.token), 403); // round 6: no Deployment area for it_admin
-  expect(await call('POST', '/v1/license/reveal', it.token), 403);
+  expect(await call('GET', '/v1/license', it.token), 200); // the deployment permission opens the Deployment page
+  expect(await call('POST', '/v1/license/reveal', it.token), 200);
+  expect(await call('POST', '/v1/license/uninstall-token/reveal', it.token), 200);
   const lic = expect(await call('GET', '/v1/license', admin), 200);
   const key = expect(await call('POST', '/v1/license/reveal', admin), 200).key;
   assert.ok(key.endsWith(lic.key_masked.slice(-4)));

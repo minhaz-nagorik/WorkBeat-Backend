@@ -21,6 +21,8 @@ const env = z
     EMAIL_FROM: z.string().default('WorkBeat <noreply@tryworkbeat.com>'),
     PORTAL_URL: z.string().url().default('https://console.tryworkbeat.com'), // links in emails; local .env sets localhost
     CRON_SECRET: z.string().min(32).optional(), // X-Cron-Secret for /cron/*; unset: every cron call is 401
+    // Website origins that may call the key-copy routes (site-key-copy); local .env adds the preview origin.
+    SITE_ORIGINS: z.string().default('https://tryworkbeat.com,https://www.tryworkbeat.com').transform((v) => v.split(',').map((o) => o.trim()).filter(Boolean)),
     SETUP_KIT_ALLOWED_IPS: z.string().default(''), // comma-separated office IPs for /v1/setup/*; unset: every download is refused
   })
   .safeParse(process.env);

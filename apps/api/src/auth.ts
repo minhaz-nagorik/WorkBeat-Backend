@@ -64,7 +64,8 @@ export const idOrNone = (v: string) => (isUuid(v) ? v : NO_ID); // a malformed p
 
 // Role check before any data is read (role-access). super_admin never reaches company routes.
 // passwordChange: the route stays open while a temporary password must be replaced (GET /v1/me, POST /v1/auth/password).
-export async function portalUser(c: Tx, req: FastifyRequest, need: Need, opts: { allowStaff?: boolean; passwordChange?: boolean } = {}): Promise<User> {
+// direct: a POST that only reads a secret or ticks a setup step, so a member needs no approval for it.
+export async function portalUser(c: Tx, req: FastifyRequest, need: Need, opts: { allowStaff?: boolean; passwordChange?: boolean; direct?: boolean } = {}): Promise<User> {
   const t = bearer(req);
   const u = t ? (await c.query('SELECT * FROM auth_session($1)', [sha256(t)])).rows[0] : null;
   if (!u || (u.role !== 'super_admin' && !u.company_id)) throw new ApiError(401, 'UNAUTHENTICATED', 'Sign in required');
@@ -80,7 +81,7 @@ export async function portalUser(c: Tx, req: FastifyRequest, need: Need, opts: {
   if (!can(user, need)) throw new ApiError(403, 'FORBIDDEN', 'Not allowed for your role');
   const approval = isApprovalRoute(req) && !isReplay(req);
   // Safety net: a member's write runs only as a change, so a write missing from the approval list is refused.
-  if (user.role === 'member' && req.method !== 'GET' && need !== 'any' && !approval && !isReplay(req))
+  if (user.role === 'member' && req.method !== 'GET' && need !== 'any' && !opts.direct && !approval && !isReplay(req))
     throw new ApiError(403, 'FORBIDDEN', 'Not allowed for your role');
   await c.tenant(u.company_id);
   // Maker-checker: a member always waits for a Company Admin; a Company Admin waits for another one when there is one.

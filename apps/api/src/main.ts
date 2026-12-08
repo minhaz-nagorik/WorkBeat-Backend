@@ -28,6 +28,8 @@ import { StaffController } from './portal/staff.controller';
 // Unauthenticated routes that guess secrets get the tight per-IP limit.
 const TIGHT = ['/v1/license/validate', '/v1/auth/', '/api/v1/license/validate', '/v1/invitations/'];
 
+const SITE_ROUTES = new Set(['/v1/auth/login', '/v1/auth/logout', '/v1/license', '/v1/license/reveal', '/v1/license/uninstall-token/reveal']);
+
 // 401s to device-key requests per IP in the current minute (rate-limiting). Agents connect directly, so
 // the IP is theirs; portal traffic comes through the web platform's proxy (one IP for everyone), never counted.
 // shortcut: per process; with several API instances each counts its own. Move to a shared store if that matters.
@@ -112,6 +114,14 @@ async function main() {
       reply.header('Retry-After', Math.max(1, Math.ceil((failMinute + 60_000 - Date.now()) / 1000)));
       return send(reply, req, new ApiError(429, 'RATE_LIMITED', 'Too many requests'));
     }
+  });
+  // The website's sign-in dialog copies a key (site-key-copy): only these routes answer its origins, with a bearer, never cookies.
+  f.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!origin || !cfg.SITE_ORIGINS.includes(origin) || !SITE_ROUTES.has(req.url.split('?')[0])) return;
+    reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
+    if (req.method === 'OPTIONS') return reply.status(204).header('Access-Control-Allow-Methods', 'GET, POST')
+      .header('Access-Control-Allow-Headers', 'authorization, content-type').header('Access-Control-Max-Age', '600').send();
   });
   // One structured line per request; never headers, bodies, URLs with signatures or secrets (api-logging).
   f.addHook('onResponse', async (req, reply) => {
