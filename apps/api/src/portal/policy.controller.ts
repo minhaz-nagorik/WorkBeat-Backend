@@ -146,6 +146,18 @@ async function deleteRules(c: Tx, ids: string[]) {
   if ((await c.query('DELETE FROM productivity_rules WHERE id = ANY($1::uuid[])', [ids])).rowCount !== n) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
 }
 
+// control-usb-devices/removable-storage-blocking: the company switch and the department overrides.
+export const storageBody = z.object({
+  company: z.boolean().optional(),
+  departments: z.array(z.object({ department: DEPT, block: z.boolean() })).max(200)
+    .refine((ds) => new Set(ds.map((d) => d.department.toLowerCase())).size === ds.length, 'a department is listed twice').optional(),
+});
+async function storageSettings(c: Tx) {
+  const { rows: [co] } = await c.query('SELECT block_removable_storage FROM companies WHERE id = app_company_id()');
+  const { rows } = await c.query('SELECT department, block FROM removable_storage_departments WHERE company_id = app_company_id() ORDER BY lower(btrim(department))');
+  return { company: co.block_removable_storage, departments: rows };
+}
+
 @Controller('v1')
 export class PolicyController {
   constructor(@Inject(Db) private db: Db) {}
@@ -296,6 +308,37 @@ export class PolicyController {
       if (!(await c.query('DELETE FROM block_rules WHERE id = $1', [idOrNone(id)])).rowCount) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
     });
     res.status(204);
+  }
+
+  @Get('policy/removable-storage')
+  async removableStorage(@Req() req: FastifyRequest) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.view');
+      return { data: await storageSettings(c) };
+    });
+  }
+
+  // Only what changes is written, so only the employees it affects get a new policy version (0030 triggers).
+  @Put('policy/removable-storage')
+  async putRemovableStorage(@Req() req: FastifyRequest, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
+      await portalUser(c, req, 'policy.edit');
+      const b = parse(storageBody, raw);
+      if (b.company !== undefined)
+        await c.query('UPDATE companies SET block_removable_storage = $1 WHERE id = app_company_id() AND block_removable_storage <> $1', [b.company]);
+      if (b.departments) {
+        await c.query('DELETE FROM removable_storage_departments WHERE company_id = app_company_id() AND lower(btrim(department)) <> ALL($1::text[])',
+          [b.departments.map((d) => d.department.toLowerCase())]);
+        await c.query(
+          `INSERT INTO removable_storage_departments AS r (company_id, department, block)
+           SELECT app_company_id(), x.department, x.block FROM jsonb_to_recordset($1) AS x(department text, block bool)
+           ON CONFLICT (company_id, lower(btrim(department))) DO UPDATE SET department = excluded.department, block = excluded.block
+             WHERE (r.department, r.block) IS DISTINCT FROM (excluded.department, excluded.block)`,
+          [JSON.stringify(b.departments)],
+        );
+      }
+      return { data: await storageSettings(c) };
+    });
   }
 
   @Get('sensitive-domains')

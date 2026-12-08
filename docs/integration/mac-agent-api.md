@@ -12,7 +12,7 @@ version of this page is [windows-agent-api.md](windows-agent-api.md); only the
 [Basics](#basics) · [Flow](#flow) · [Validate licence](#1-post-v1licensevalidate) ·
 [Enroll](#2-post-v1devicesenroll) · [Heartbeat](#3-post-v1agentsheartbeat) ·
 [Policy](#4-get-v1agentspolicy) · [Activity](#5-post-v1agentsactivity) ·
-[Screenshots](#6-screenshots) · [Tamper](#7-post-v1agentstamper) ·
+[Screenshots](#6-screenshots) · [Tamper](#7-post-v1agentstamper) · [USB devices](#7a-usb-devices) ·
 [Uninstall](#8-uninstall) · [Status and code reactions](#status-and-code-reactions) ·
 [macOS specifics](#macos-specifics) · [Not available yet](#not-available-yet)
 
@@ -56,6 +56,8 @@ Agent:       POST /v1/devices/enroll              (token → device_id + device_
              POST /v1/agents/activity             (one sealed batch every 10 min)
              POST /v1/agents/screenshots → PUT upload_url → POST …/confirm   (per capture)
              POST /v1/agents/tamper               (as soon as detected)
+             POST /v1/agents/usb-runs             (once per service start)
+             POST /v1/agents/usb-connections      (each USB device: when seen, again when removed)
 Uninstaller: POST /v1/agents/uninstall          (after the uninstall token passes; frees the seat)
 ```
 
@@ -229,7 +231,8 @@ nothing changed.
   "uninstall_token_hash": "10b038f3…",
   "collection_notice": { "text": "This computer is monitored…", "version": 1 },
   "monitoring_features": { "activity": true, "app_usage": true, "window_titles": true, "website_visits": true },
-  "monitoring_pauses": [ { "pause_id": "…", "starts_at": "…", "ends_at": "…" } ] } }
+  "monitoring_pauses": [ { "pause_id": "…", "starts_at": "…", "ends_at": "…" } ],
+  "block_removable_storage": true } }
 ```
 
 | field | how to apply |
@@ -244,6 +247,7 @@ nothing changed.
 | `collection_notice` | Show `text` when `version` is new; acknowledge on the heartbeat |
 | `monitoring_features` | Switch each collector on or off |
 | `monitoring_pauses` | Current and future pauses (cancelled and ended ones are left out), current first |
+| `block_removable_storage` | Boolean, already resolved for this employee (employee, else department, else company; B44). Absent (older backend) = `false`; not a boolean → reject the whole policy. In force under the same conditions as `block_rules` |
 
 ### Policy stream: `GET /v1/agents/events`
 
@@ -354,6 +358,44 @@ event is detected and keep it with the queued event. `repeat_count` is the debou
 another `event_type` or from another device → `409 IDEMPOTENCY_KEY_REUSED`. Any invalid field →
 `422`. Use a new `id` for a new occurrence. A released device's key gets `401 DEVICE_RELEASED` here: leave
 queued tamper events out of the release drain (they cannot be sent).
+
+## 7a. USB devices
+
+Reporting starts and stops with the tamper checks. Persist each record first, upload second; queue
+offline and send in order.
+
+`POST /v1/agents/usb-runs`, once at every service start, before that run's first connection:
+
+```json
+{ "id": "<run_id, made once per service start>", "started_at": 1765180790000 }
+```
+
+Every open connection of this computer from another `run_id` is closed with `removed_at` = `started_at`
+(capped at now, never before its `connected_at`) as an estimate. `200 { "data": { "closed": 2 } }`; a
+repeat → `{ "closed": 0 }`. Bad body → `422`.
+
+`POST /v1/agents/usb-connections`, one connection per request: when the device is seen, and again with
+the same `id` and full body when it is removed.
+
+| field | type | notes |
+|---|---|---|
+| `id` | uuid | the connection; idempotency key, made when first seen |
+| `run_id` | uuid | this service run's id |
+| `bus` | `usb` \| `other` | `other` = external storage not on USB |
+| `kind` | `storage` \| `phone` \| `input` \| `hub` \| `audio_video` \| `network` \| `other` | best effort from class codes |
+| `vendor_id`, `product_id` | int 0..65535 or null | null when `bus` is `other` |
+| `name` | string 0..255 | may be empty |
+| `manufacturer`, `serial` | string ≤ 255 or null | |
+| `connected_at` | time | for a device already there at service start: the service start time |
+| `connected_exact` | boolean | `false` = already connected at service start |
+| `removed_at` | time or null | null while connected; set on the second send |
+| `blocked` | boolean | storage was being blocked for it when it connected (policy on and `kind` is `storage`) |
+
+`201 { "data": { "id": "…", "received_at": "…" } }` the first time; `200` with the same body for a repeat
+or the removal of a stored connection. A later send changes only `removed_at`, once (an exact removal
+replaces an estimate from `usb-runs`); times are capped at now. `id` of another computer →
+`409 IDEMPOTENCY_KEY_REUSED`; invalid body → `422` (drop the record, as for tamper); `401` / `402` as every
+agent route.
 
 ## 8. Uninstall
 

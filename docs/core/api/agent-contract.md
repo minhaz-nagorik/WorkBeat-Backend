@@ -21,6 +21,8 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
 | Agent service | `POST /agents/activity` | `X-Device-Key`, `Idempotency-Key` | One sealed batch: `app_sessions[]`, `url_visits[]`, `activity_buckets[]`, `idle_intervals[]`; any may be empty (D13, D37) |
 | Agent service | `POST /agents/screenshots` | `X-Device-Key`, `Idempotency-Key` | Request a signed upload URL for screenshot `id`; then `PUT` the JPEG; then `POST /agents/screenshots/:id/confirm`. Optional `thumb_bytes` (≤ 256 KB) also returns `thumb_upload_url` for a small JPEG used on timeline tiles; a missing or wrong thumbnail never fails the screenshot (19 Nov 2026) |
 | Agent service | `POST /agents/tamper` | `X-Device-Key` | One tamper event, sent as soon as detected; `id` is its idempotency key (D24) |
+| Agent service | `POST /agents/usb-runs` | `X-Device-Key` | Once per service start, before that run's first connection: closes the previous runs' open USB connections as estimated; `200 { closed }` (B46) |
+| Agent service | `POST /agents/usb-connections` | `X-Device-Key` | One external USB device connection, sent when seen and again (same `id`, full body) when removed; `id` is its idempotency key. `201` first time, `200` repeat or removal, `409 IDEMPOTENCY_KEY_REUSED` another computer's `id` (B45) |
 | Uninstaller | `POST /agents/uninstall` | `X-Device-Key` | After the uninstall token passes: frees the seat, marks the device `uninstalled`, clears the key; `204`. Accepts a released key at any time; never `402` (B36) |
 | Agent service (Mac, Windows) | `GET /agents/update-package/{os}` (`macos`, `windows`) | `X-Device-Key` | Self-update (B42, B43): `{ version, sha256, url, expires_at }` for the newest release of the device's own platform (Windows: `WorkBeatSetup.exe`); `url` is an R2 GET signed at the request, valid 300 s. JSON, never a redirect. `404 NOT_FOUND` when `{os}` is not the device's platform, is unknown, or has no release. The old `GET /agents/update-package` is removed (404) |
 | Agent service | `GET` the signed `update_package_url` from policy | signed URL | Self-update (D40). Windows, and Macs from before Mac CHANGELOG 147; the Mac then downloads its route's `url` with no WorkBeat header |
@@ -55,7 +57,8 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
   `sensitive_domains[]`, `screenshot_interval_seconds` (0, 600, 1800, 3600), `idle_threshold_seconds`,
   `min_agent_version`, `update_package_url`, `update_package_sha256`, `uninstall_token_hash`,
   `collection_notice` (`{ text, version }`), `monitoring_features`
-  (`{ activity, app_usage, window_titles, website_visits }`), `monitoring_pauses[]`.
+  (`{ activity, app_usage, window_titles, website_visits }`), `monitoring_pauses[]`,
+  `block_removable_storage` (boolean, always sent, resolved employee → department → company, B44).
   Pauses are the employee's and the company's (B38), in the same shape; they may overlap, and the heartbeat's
   `monitoring_pause` is then the one in force that ends last.
 - **Activity batch:** `batch_id` (= `Idempotency-Key`) and four arrays whose rows mirror the
@@ -69,8 +72,14 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
   `dropped_out_of_window` (B7).
 - **Tamper event:** `id`, `event_type` (`process_restart`, `hosts_modified`, `config_changed`,
   `clock_tampered`, `permission_revoked`), `detail`, `occurred_at`, `repeat_count`. The agents
-  never send `offline`, `duplicate_device_id` or `synthetic_input`: the backend writes
-  `duplicate_device_id` and `synthetic_input` (B37), and `offline` is not a tamper event (B34). All get `422`.
+  never send `offline`, `duplicate_device_id`, `synthetic_input` or `phone_file_access`: the backend writes
+  `duplicate_device_id`, `synthetic_input` (B37) and `phone_file_access` (B48), and `offline` is not a tamper event (B34). All get `422`.
+- **USB run:** `id` (uuid, made once per service start), `started_at`. **Response:** `closed`.
+- **USB connection:** `id`, `run_id`, `bus` (`usb`, `other`), `kind` (`storage`, `phone`, `input`, `hub`,
+  `audio_video`, `network`, `other`), `vendor_id`, `product_id` (0..65535 or null), `name` (0..255),
+  `manufacturer`, `serial` (≤ 255 or null), `connected_at`, `connected_exact`, `removed_at` (null while
+  connected), `blocked`. **Response:** `id`, `received_at`. A later send changes only `removed_at`, once;
+  times are capped at now (B45).
 
 ## Policy events
 

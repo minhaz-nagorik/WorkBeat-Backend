@@ -1,13 +1,14 @@
-// /v1/agents/*: heartbeat, policy, activity, screenshots, tamper, uninstall.
+// /v1/agents/*: heartbeat, policy, activity, screenshots, tamper, USB connections, uninstall.
 import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { activityBody, HEALTH_FIELDS, heartbeatBody, LIMITS, screenshotBody, tamperBody, uuid } from './contract';
+import { activityBody, HEALTH_FIELDS, heartbeatBody, LIMITS, screenshotBody, tamperBody, usbConnectionBody, usbRunBody, uuid } from './contract';
 import { ApiError, Db, parse, sha256 } from './core';
 import { authDevice, newestRelease, pauseInForce, policyVersion } from './device';
 import { buildPolicy } from './policy';
 import { PolicyEvents } from './policy-events';
 import { baseUrl, tag } from './http';
 import { tamperAlert } from './mail';
+import { raisePhoneFileAccess } from './usb-alerts';
 import { raiseSyntheticInput } from './synthetic-input';
 import { Storage, thumbPath } from './storage';
 import { rebuildLateDays } from './usage';
@@ -348,5 +349,68 @@ export class AgentsController {
     });
     mail(); // after commit: a rolled-back event sends nothing
     return out;
+  }
+
+  // control-usb-devices/usb-connections. One row per connection, stored once on its ID; a later send only closes it.
+  // Times are capped at now, in whole milliseconds like the agents' own (the portal's cursor is in milliseconds).
+  @Post('usb-connections')
+  async usbConnection(@Req() req: FastifyRequest, @Headers('x-device-key') key: string | undefined, @Body() raw: unknown, @Res({ passthrough: true }) res: FastifyReply) {
+    let mail = () => {};
+    const out = await this.db.tx(async (c) => {
+      const { dev, billing } = await authDevice(c, key, 'normal');
+      tag(req, dev);
+      if (billing) throw billing;
+      const b = parse(usbConnectionBody, raw, 422);
+      const removed = b.removed_at ?? null;
+      const ins = await c.query(
+        `INSERT INTO usb_connections (id, company_id, device_id, employee_id, hostname, run_id, bus, kind, vendor_id, product_id, name,
+                                      manufacturer, serial, connected_at, connected_exact, removed_at, removed_exact, blocked)
+         SELECT $1, d.company_id, d.id, d.employee_id, d.hostname, $3, $4, $5, $6, $7, $8, $9, $10, t.connected, $12,
+                CASE WHEN $13::timestamptz IS NOT NULL THEN greatest(least($13::timestamptz, t.now), t.connected) END, CASE WHEN $13::timestamptz IS NOT NULL THEN true END, $14
+           FROM devices d, (SELECT date_trunc('milliseconds', now()) AS now, least($11::timestamptz, date_trunc('milliseconds', now())) AS connected) t
+          WHERE d.id = $2
+         ON CONFLICT (id) DO NOTHING RETURNING id, received_at`,
+        [b.id, dev.device_id, b.run_id, b.bus, b.kind, b.vendor_id ?? null, b.product_id ?? null, b.name, b.manufacturer ?? null,
+         b.serial ?? null, b.connected_at, b.connected_exact, removed, b.blocked],
+      );
+      if (ins.rowCount) {
+        res.status(201);
+        if (b.kind === 'phone') mail = await raisePhoneFileAccess(c, dev.device_id, b.name, b.manufacturer ?? null, b.blocked);
+        return { data: ins.rows[0] };
+      }
+      // RLS hides other companies' rows, so "not mine" and "not found" both mean reused.
+      const { rows: [u] } = await c.query('SELECT id, received_at, device_id FROM usb_connections WHERE id = $1', [b.id]);
+      if (!u || u.device_id !== dev.device_id) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Connection ID reused');
+      // Set once; an exact removal replaces an estimated one (usb-runs), never the reverse. Nothing else changes.
+      if (removed)
+        await c.query(
+          `UPDATE usb_connections SET removed_at = greatest(least($2::timestamptz, date_trunc('milliseconds', now())), connected_at), removed_exact = true
+            WHERE id = $1 AND removed_exact IS NOT TRUE`,
+          [b.id, removed],
+        );
+      res.status(200);
+      return { data: { id: u.id, received_at: u.received_at } };
+    });
+    mail(); // after commit: a rolled-back connection sends nothing
+    return out;
+  }
+
+  // control-usb-devices/usb-runs. A new service run closes what the runs before it left open, as an estimate.
+  // No run is stored: a repeat finds nothing open from another run.
+  @Post('usb-runs')
+  @HttpCode(200)
+  async usbRun(@Req() req: FastifyRequest, @Headers('x-device-key') key: string | undefined, @Body() raw: unknown) {
+    return this.db.tx(async (c) => {
+      const { dev, billing } = await authDevice(c, key, 'normal');
+      tag(req, dev);
+      if (billing) throw billing;
+      const b = parse(usbRunBody, raw, 422);
+      const closed = await c.query(
+        `UPDATE usb_connections SET removed_at = greatest(least($3::timestamptz, date_trunc('milliseconds', now())), connected_at), removed_exact = false
+          WHERE device_id = $1 AND removed_at IS NULL AND run_id <> $2`,
+        [dev.device_id, b.id, b.started_at],
+      );
+      return { data: { closed: closed.rowCount } };
+    });
   }
 }

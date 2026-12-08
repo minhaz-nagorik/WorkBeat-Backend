@@ -70,7 +70,13 @@ const employeeBody = z.object({
 const settingsBody = z.object({
   activity: z.boolean(), app_usage: z.boolean(), window_titles: z.boolean(), website_visits: z.boolean(),
   screenshot_interval_seconds: z.union([z.literal(0), z.literal(600), z.literal(1800), z.literal(3600)]),
+  block_removable_storage: z.boolean().nullable().optional(), // null = follow the department or company; absent = unchanged
 });
+// screenshot_tier: the console offers only intervals the plan allows, without reading billing (staff-managed).
+const SETTINGS = `SELECT activity, app_usage, window_titles, website_visits, screenshot_interval_seconds,
+    (SELECT screenshot_tier FROM licenses) AS screenshot_tier,
+    block_removable_storage, removable_storage_blocked(employee_id) AS block_removable_storage_effective
+  FROM employee_monitoring_settings WHERE employee_id = $1`;
 const REASONS = ['annual_leave', 'sick_leave', 'personal', 'offsite_training', 'other'] as const;
 const PAUSE = `id, starts_at, ends_at, reason, note, created_by, (SELECT name FROM users u WHERE u.id = created_by) AS created_by_name, cancelled_at,
   CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' WHEN ends_at <= now() THEN 'ended'
@@ -244,14 +250,7 @@ export class EmployeesController {
     return this.db.tx(async (c) => {
       const u = await portalUser(c, req, 'employees.view');
       const e = await employeeFor(c, u, id);
-      // screenshot_tier: the console offers only intervals the plan allows, without reading billing (staff-managed).
-      const { rows: [s] } = await c.query(
-        `SELECT activity, app_usage, window_titles, website_visits, screenshot_interval_seconds,
-                (SELECT screenshot_tier FROM licenses) AS screenshot_tier
-           FROM employee_monitoring_settings WHERE employee_id = $1`,
-        [e.id],
-      );
-      return { data: s };
+      return { data: (await c.query(SETTINGS, [e.id])).rows[0] };
     });
   }
 
@@ -265,13 +264,15 @@ export class EmployeesController {
       const iv = b.screenshot_interval_seconds;
       if (iv !== 0 && (l.min === 0 || iv < l.min))
         throw new ApiError(422, 'VALIDATION_FAILED', 'Screenshot interval not allowed by the tier', { fields: ['screenshot_interval_seconds'] });
-      const { rows: [s] } = await c.query(
+      await c.query(
         `UPDATE employee_monitoring_settings SET activity = $2, app_usage = $3, window_titles = $4, website_visits = $5,
-                screenshot_interval_seconds = $6, updated_by = $7
-          WHERE employee_id = $1 RETURNING activity, app_usage, window_titles, website_visits, screenshot_interval_seconds`,
-        [e.id, b.activity, b.app_usage, b.window_titles, b.website_visits, iv, u.id],
+                screenshot_interval_seconds = $6, updated_by = $7,
+                block_removable_storage = CASE WHEN $8 THEN $9::bool ELSE block_removable_storage END
+          WHERE employee_id = $1`,
+        [e.id, b.activity, b.app_usage, b.window_titles, b.website_visits, iv, u.id, b.block_removable_storage !== undefined, b.block_removable_storage ?? null],
       );
-      return { data: s };
+      // Read after the write: the effective value is worked out from the stored row.
+      return { data: (await c.query(SETTINGS, [e.id])).rows[0] };
     });
   }
 

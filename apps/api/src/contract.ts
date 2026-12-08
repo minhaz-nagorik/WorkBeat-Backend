@@ -163,7 +163,7 @@ export const screenshotBody = z.object({
 
 export const tamperBody = z.object({
   id: z.string().uuid(),
-  // offline, duplicate_device_id and synthetic_input are backend-only (D46, B37) → enum failure → 422.
+  // offline, duplicate_device_id, synthetic_input and phone_file_access are backend-only (D46, B37, B48) → enum failure → 422.
   event_type: z.enum(['process_restart', 'hosts_modified', 'config_changed', 'clock_tampered', 'permission_revoked']),
   detail: z
     .unknown()
@@ -173,6 +173,25 @@ export const tamperBody = z.object({
   occurred_at: time,
   repeat_count: z.number().int().min(1).default(1),
 });
+
+// control-usb-devices: one connection, sent when the device is seen and again, same id, when it is removed.
+const usbId = z.number().int().min(0).max(65535).nullish();
+export const usbConnectionBody = z.object({
+  id: z.string().uuid(),
+  run_id: z.string().uuid(),
+  bus: z.enum(['usb', 'other']),
+  kind: z.enum(['storage', 'phone', 'input', 'hub', 'audio_video', 'network', 'other']),
+  vendor_id: usbId,
+  product_id: usbId,
+  name: z.string().max(255),
+  manufacturer: z.string().max(255).nullish(),
+  serial: z.string().max(255).nullish(),
+  connected_at: time,
+  connected_exact: z.boolean(),
+  removed_at: time.nullish(),
+  blocked: z.boolean(),
+});
+export const usbRunBody = z.object({ id: z.string().uuid(), started_at: time });
 
 export const uuid = z.string().uuid();
 

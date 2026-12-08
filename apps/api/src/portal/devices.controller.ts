@@ -9,6 +9,7 @@ import { HEALTH_FIELDS } from '../contract';
 
 export const OFFLINE_MINUTES = 15;
 const ALERT_PAGE = 50;
+const USB_PAGE = 50;
 const DEVICE = `d.id, d.hostname, d.os, d.os_version, d.arch, d.agent_version, d.last_heartbeat_at, d.released_at, d.uninstalled_at,
   d.offline_since, d.enrolled_at, d.permissions, d.browser_access, d.helper_status, d.health, d.active_pause_id,
   d.notice_ack_version, d.reported_policy_version,
@@ -111,6 +112,59 @@ export async function alerts(c: Tx, u: User, q: Record<string, string | undefine
   return { items: page, next_cursor: next, counts: Object.fromEntries(cnt.map((r) => [r.event_type, r.n])) };
 }
 
+// control-usb-devices/usb-history: connections newest first; a team-only role sees its own team's only.
+// $3 kinds, $4 state, $5 computer, $6 from, $7 to, $8 employee, $9 search, $10 usb_key, $11/$12 cursor.
+export function usbFilters(u: Pick<User, 'team_only' | 'id'>, q: Record<string, string | string[] | undefined>) {
+  const one = (k: string) => { const v = q[k]; return (Array.isArray(v) ? v[0] : v) || null; };
+  const kinds = [q.kind ?? []].flat().flatMap((k) => k.split(',')).filter(Boolean); // ?kind=a&kind=b or ?kind=a,b
+  for (const k of ['from', 'to'])
+    if (one(k) && isNaN(Date.parse(one(k)!))) throw new ApiError(422, 'VALIDATION_FAILED', `${k} must be an ISO date`, { fields: [k] });
+  const state = one('state');
+  if (state && state !== 'open' && state !== 'closed') throw new ApiError(422, 'VALIDATION_FAILED', 'state must be open or closed', { fields: ['state'] });
+  const [at, id] = one('cursor') ? Buffer.from(one('cursor')!, 'base64url').toString().split('|') : [];
+  if (one('cursor') && (isNaN(Date.parse(at)) || idOrNone(id ?? '') !== id)) throw new ApiError(422, 'VALIDATION_FAILED', 'Bad cursor', { fields: ['cursor'] });
+  const q_ = one('q');
+  return [u.team_only, u.id, kinds.length ? kinds : null, state, one('device_id') && idOrNone(one('device_id')!), one('from'), one('to'),
+    one('employee_id') && idOrNone(one('employee_id')!), q_ && `%${q_.slice(0, 100).replace(/[\\%_]/g, (ch) => '\\' + ch)}%`, one('usb_key'), at ?? null, id ?? null];
+}
+
+// ?limit=1..100 (default 50) and ?offset=0.. for numbered pages; `total` counts every match. ?cursor still works.
+export function usbPage(q: Record<string, string | string[] | undefined>) {
+  const num = (k: string, min: number, max: number, def: number) => {
+    const v = [q[k]].flat()[0];
+    if (v === undefined || v === '') return def;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) throw new ApiError(422, 'VALIDATION_FAILED', `${k} must be a whole number from ${min} to ${max}`, { fields: [k] });
+    return n;
+  };
+  return { limit: num('limit', 1, 100, USB_PAGE), offset: num('offset', 0, 1_000_000, 0) };
+}
+
+export async function usbConnections(c: Tx, u: User, q: Record<string, string | string[] | undefined>) {
+  const { limit, offset } = usbPage(q);
+  const { rows } = await c.query(
+    `SELECT count(*) OVER ()::int AS total, x.id, x.device_id, x.hostname, d.os, x.employee_id, e.name AS employee_name, x.bus, x.kind, x.vendor_id, x.product_id,
+            x.name, x.manufacturer, x.serial, x.usb_key, x.connected_at, x.connected_exact, x.removed_at, x.removed_exact,
+            floor(extract(epoch FROM x.removed_at - x.connected_at))::int AS duration_seconds, x.blocked
+       FROM usb_connections x JOIN devices d ON d.id = x.device_id JOIN employees e ON e.id = x.employee_id
+      WHERE x.company_id = app_company_id() AND (NOT $1 OR e.manager_user_id = $2)
+        AND ($3::text[] IS NULL OR x.kind = ANY ($3))
+        AND ($4::text IS NULL OR ($4 = 'open') = (x.removed_at IS NULL))
+        AND ($5::uuid IS NULL OR x.device_id = $5)
+        AND ($6::timestamptz IS NULL OR x.connected_at >= $6) AND ($7::timestamptz IS NULL OR x.connected_at <= $7)
+        AND ($8::uuid IS NULL OR x.employee_id = $8)
+        AND ($9::text IS NULL OR x.name ILIKE $9 OR x.manufacturer ILIKE $9 OR x.serial ILIKE $9 OR x.hostname ILIKE $9 OR e.name ILIKE $9)
+        AND ($10::text IS NULL OR x.usb_key = $10)
+        AND ($11::timestamptz IS NULL OR (x.connected_at, x.id) < ($11, $12::uuid))
+      ORDER BY x.connected_at DESC, x.id DESC LIMIT ${limit + 1} OFFSET ${offset}`,
+    usbFilters(u, q),
+  );
+  const total: number = rows[0]?.total ?? 0; // 0 also when offset is past the end: the console then goes back to page 1
+  const page = rows.slice(0, limit).map(({ total: _, ...r }) => r);
+  const last = page[page.length - 1];
+  return { items: page, total, next_cursor: rows.length > limit ? Buffer.from(`${last.connected_at.toISOString()}|${last.id}`).toString('base64url') : null };
+}
+
 @Controller('v1')
 export class DevicesController {
   constructor(@Inject(Db) private db: Db) {}
@@ -173,6 +227,14 @@ export class DevicesController {
       for (const k of ['from', 'to'] as const)
         if (q[k] && isNaN(Date.parse(q[k]))) throw new ApiError(422, 'VALIDATION_FAILED', `${k} must be an ISO date`, { fields: [k] });
       return { data: await alerts(c, u, q, ALERT_PAGE, true) };
+    });
+  }
+
+  @Get('usb-connections')
+  async usb(@Req() req: FastifyRequest, @Query() q: Record<string, string | string[]>) {
+    return this.db.tx(async (c) => {
+      const u = await portalUser(c, req, 'devices.view');
+      return { data: await usbConnections(c, u, q) };
     });
   }
 

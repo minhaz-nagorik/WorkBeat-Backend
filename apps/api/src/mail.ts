@@ -32,7 +32,7 @@ const EVENT_LABEL: Record<string, string> = {
   hosts_modified: 'Website blocking changed', offline: 'Computer offline', process_restart: 'WorkBeat was closed',
   permission_revoked: 'Permission turned off', clock_tampered: 'Time changed',
   config_changed: 'WorkBeat settings edited', duplicate_device_id: 'Possible duplicate computer',
-  synthetic_input: 'Activity from software, not a person',
+  synthetic_input: 'Activity from software, not a person', phone_file_access: 'Phone connected while storage is blocked',
 };
 // config_changed by detail.reason, the admin's configReason map (A22, A23; name-alerts-by-reason).
 const REASON_LABEL: Record<string, string> = {

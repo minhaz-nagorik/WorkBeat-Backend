@@ -185,6 +185,28 @@ async function main() {
   assert.equal(r.status, 422);
   step('tamper: 201, repeat 200, offline 422');
 
+  // control-usb-devices: a run, a connection, a new run closes it as an estimate, the exact removal replaces it.
+  r = await call('GET', '/v1/agents/policy', dk());
+  assert.equal(typeof r.json.data.block_removable_storage, 'boolean');
+  const run1 = randomUUID(), run2 = randomUUID(), usbId = randomUUID();
+  r = await call('POST', '/v1/agents/usb-runs', dk(), { id: run1, started_at: now - 60_000 });
+  assert.equal(r.status, 200); assert.equal(typeof r.json.data.closed, 'number');
+  const usb = { id: usbId, run_id: run1, bus: 'usb', kind: 'storage', vendor_id: 1921, product_id: 21889, name: 'Ultra Fit', manufacturer: 'SanDisk',
+    serial: 'SMOKE1', connected_at: now - 30_000, connected_exact: true, removed_at: null, blocked: true };
+  r = await call('POST', '/v1/agents/usb-connections', dk(), usb);
+  assert.equal(r.status, 201); assert.equal(r.json.data.id, usbId);
+  r = await call('POST', '/v1/agents/usb-connections', dk(), usb);
+  assert.equal(r.status, 200);
+  r = await call('POST', '/v1/agents/usb-runs', dk(), { id: run2, started_at: now });
+  assert.deepEqual(r.json.data, { closed: 1 });
+  r = await call('POST', '/v1/agents/usb-runs', dk(), { id: run2, started_at: now });
+  assert.deepEqual(r.json.data, { closed: 0 });
+  r = await call('POST', '/v1/agents/usb-connections', dk(), { ...usb, removed_at: now - 10_000 });
+  assert.equal(r.status, 200);
+  r = await call('POST', '/v1/agents/usb-connections', dk(), { ...usb, id: randomUUID(), kind: 'printer' });
+  assert.equal(r.status, 422);
+  step('usb: policy field, run 200, connection 201/200, new run closes 1 then 0, removal 200, bad kind 422');
+
   const t2 = await issue();
   const oldKey = key;
   r = await call('POST', '/v1/devices/enroll', { authorization: `Bearer ${t2.enrollment_token}` }, identity);

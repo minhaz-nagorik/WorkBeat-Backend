@@ -1,5 +1,5 @@
 // POST /cron/cleanup (run-scheduled-jobs `data-retention`, B15): partitions (created ahead, dropped past
-// 90 days), then each company's activity past its retention, old ingest_batches and resolved tamper events,
+// 90 days), then each company's activity past its retention, old ingest_batches, resolved tamper events and ended USB connections,
 // then screenshots past retention or never confirmed: their R2 files first, then their rows (task 3.2).
 import { LIMITS } from './contract';
 import { thumbPath } from './storage';
@@ -56,6 +56,10 @@ export async function cleanupJob(tx: JobTx, rows: Rows, remove: RemoveObject): P
     ['ingest_batches', 'received_at < $1', [new Date(start.getTime() - LIMITS.ingestBatchKeepDays * DAY)]],
     ...first.value.map((co): [string, string, unknown[]] =>
       ['tamper_events', 'company_id = $1 AND resolved_at IS NOT NULL AND occurred_at < $2', [co.id, cutoff(co.days)]]),
+    // Ended USB connections past retention, by when they ended; one still open is connected now and stays.
+    // connected_at < cut-off is implied, and lets the feed index find them.
+    ...first.value.map((co): [string, string, unknown[]] =>
+      ['usb_connections', 'company_id = $1 AND connected_at < $2 AND removed_at < $2', [co.id, cutoff(co.days)]]),
   ];
   for (const [t, where, params] of sweeps) {
     for (;;) {

@@ -567,14 +567,14 @@ Notes: append-only; each row belongs to the binding (device row) that sent it.
 Roles: company_admin, manager (own team) · Spec: [`monitoring-settings`][monitoring-settings]
 The employee's monitoring switches.
 Request: none.
-Response `200`: `activity` bool, `app_usage` bool, `window_titles` bool, `website_visits` bool, `screenshot_interval_seconds` enum(0\|600\|1800\|3600), `screenshot_tier` enum(off\|light\|standard\|intensive) (the company's plan; intervals faster than it are refused, B29).
+Response `200`: `activity` bool, `app_usage` bool, `window_titles` bool, `website_visits` bool, `screenshot_interval_seconds` enum(0\|600\|1800\|3600), `screenshot_tier` enum(off\|light\|standard\|intensive) (the company's plan; intervals faster than it are refused, B29), `block_removable_storage` bool\|null (null = follow the department or company), `block_removable_storage_effective` bool (what the agent receives, B44).
 Errors: `403 FORBIDDEN` (it_admin); `404 NOT_FOUND`.
 
 ### `PUT /v1/employees/:id/monitoring-settings`
 Roles: company_admin · Spec: [`monitoring-settings`][monitoring-settings]
 Change the employee's monitoring switches.
-Request: `activity`, `app_usage`, `window_titles`, `website_visits` (bool) and `screenshot_interval_seconds` (int). All five are required.
-Response `200`: the five fields as in GET.
+Request: `activity`, `app_usage`, `window_titles`, `website_visits` (bool) and `screenshot_interval_seconds` (int). All five are required. Optional `block_removable_storage` (`true`, `false`, `null`); absent keeps the stored value.
+Response `200`: the fields as in GET.
 Errors:
 
 | status | code | when |
@@ -661,6 +661,18 @@ non-cancelled **company** pause (an overlap with an employee's pause is allowed)
 
 The agents receive company pauses in `monitoring_pauses[]` and `monitoring_pause` like an employee's pause; devices
 show the `paused` badge, employees the `paused` presence, and reports mark the days.
+
+### USB devices and removable storage (control-usb-devices)
+
+| route | roles | does |
+|---|---|---|
+| `GET /v1/usb-connections` | `devices.view` (team-only: own team) | connections newest `connected_at` first, 50 per page (`limit` 1–100, `offset`), `total` (all matches), `next_cursor`. Query: `employee_id`, `device_id`, `usb_key`, `kind` (repeatable), `state` (`open`\|`closed`), `from`, `to` (ISO, on `connected_at`), `q` (name, manufacturer, serial, hostname, employee name), `cursor`. Items: `id`, `device_id`, `hostname`, `os`, `employee_id`, `employee_name`, `bus`, `kind`, `vendor_id`, `product_id`, `name`, `manufacturer`, `serial`, `usb_key`, `connected_at`, `connected_exact`, `removed_at`, `removed_exact`, `duration_seconds`, `blocked` (open: the last three removal fields null). Bad `state`, date or cursor → `422` |
+| `GET /v1/policy/removable-storage` | `policy.view` | `{ company, departments: [{ department, block }] }` |
+| `PUT /v1/policy/removable-storage` | `policy.edit` | optional `company` (bool) and `departments` (the full list, replacing the stored one; matched ignoring case and surrounding spaces; a duplicate → `422`); same shape as GET. A member's write answers `202` with a change of resource `removable_storage` |
+
+`usb_key` = lower-case 4-digit hex vendor `:` product `:` serial (empty when none), or `other::<name>` off USB (B45).
+Blocking resolves employee, else department, else company (default on) and every change raises the affected
+employees' `policy_version` (B44).
 
 ---
 

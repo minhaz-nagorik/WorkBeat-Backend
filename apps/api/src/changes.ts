@@ -9,6 +9,7 @@ import { ApiError, config, Tx } from './core';
 import { sendMail } from './mail';
 
 type Resource = 'employee' | 'employee_import' | 'monitoring_settings' | 'pause' | 'company_pause' | 'device' | 'alert' | 'block_rule' | 'sensitive_domain' | 'productivity_rule'
+  | 'removable_storage'
   | 'invitation' | 'user' | 'role' | 'company_settings' | 'deployment'
   | 'company' | 'license' | 'custom_domain' | 'password' | 'agent_release' | 'platform_sensitive_domain' | 'staff_invitation' | 'staff_user';
 type Ctx = { c: Tx; params: Record<string, string>; body: any; result: any };
@@ -26,6 +27,17 @@ const invitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $
 // department-block-rules: " for the Sales, Support departments", or `none` when no department is named.
 const forDepts = (ds: unknown, none: string) => (Array.isArray(ds) && ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : none);
 const CATEGORY: Record<string, string> = { productive: 'productive', neutral: 'neutral', unproductive: 'unproductive' };
+
+// control-usb-devices: "Block USB storage for the whole company; USB storage by department: Design allowed, Sales blocked".
+export function removableStorageSummary(body: any): string {
+  const parts = [
+    ...(typeof body?.company === 'boolean' ? [`${body.company ? 'Block' : 'Allow'} USB storage for the whole company`] : []),
+    ...(Array.isArray(body?.departments)
+      ? [body.departments.length ? `USB storage by department: ${body.departments.map((d: any) => `${d?.department} ${d?.block ? 'blocked' : 'allowed'}`).join(', ')}`
+        : 'Remove every department setting for USB storage'] : []),
+  ];
+  return (parts.join('; ') || 'Change the USB storage settings').slice(0, 300);
+}
 
 // Keyed by `${method} ${route}`; only these routes become changes.
 const APPROVAL: Record<string, Spec> = {
@@ -67,6 +79,7 @@ const APPROVAL: Record<string, Spec> = {
   } },
   'PATCH /v1/block-rules/:id': { resource: 'block_rule', action: 'update', target: id, summary: async (x) => `Change the block of ${await rule('block_rules')(x)}` },
   'DELETE /v1/block-rules/:id': { resource: 'block_rule', action: 'delete', target: id, summary: async (x) => `Unblock ${await rule('block_rules')(x)}` },
+  'PUT /v1/policy/removable-storage': { resource: 'removable_storage', action: 'update', summary: async (x) => removableStorageSummary(x.body) },
   'POST /v1/sensitive-domains': { resource: 'sensitive_domain', action: 'create', summary: async (x) => `Make ${x.body?.pattern} a private site` },
   'DELETE /v1/sensitive-domains/:id': { resource: 'sensitive_domain', action: 'delete', target: id,
     summary: async (x) => `Stop treating ${await rule('sensitive_domains')(x)} as a private site` },
