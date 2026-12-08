@@ -146,15 +146,18 @@ async function deleteRules(c: Tx, ids: string[]) {
   if ((await c.query('DELETE FROM productivity_rules WHERE id = ANY($1::uuid[])', [ids])).rowCount !== n) throw new ApiError(404, 'NOT_FOUND', 'Rule not found');
 }
 
-// control-usb-devices/removable-storage-blocking: the company switch and the department overrides.
+// control-usb-devices/removable-storage-blocking: the company switch and the department overrides. A department
+// sets USB storage (`block`), "can use dev devices" (`allow_dev_devices`, B49), or both; null follows the company / no.
+const deptStorage = z.object({ department: DEPT, block: z.boolean().nullable().default(null), allow_dev_devices: z.boolean().nullable().default(null) })
+  .refine((d) => d.block !== null || d.allow_dev_devices !== null, 'a department needs block or allow_dev_devices');
 export const storageBody = z.object({
   company: z.boolean().optional(),
-  departments: z.array(z.object({ department: DEPT, block: z.boolean() })).max(200)
+  departments: z.array(deptStorage).max(200)
     .refine((ds) => new Set(ds.map((d) => d.department.toLowerCase())).size === ds.length, 'a department is listed twice').optional(),
 });
 async function storageSettings(c: Tx) {
   const { rows: [co] } = await c.query('SELECT block_removable_storage FROM companies WHERE id = app_company_id()');
-  const { rows } = await c.query('SELECT department, block FROM removable_storage_departments WHERE company_id = app_company_id() ORDER BY lower(btrim(department))');
+  const { rows } = await c.query('SELECT department, block, allow_dev_devices FROM removable_storage_departments WHERE company_id = app_company_id() ORDER BY lower(btrim(department))');
   return { company: co.block_removable_storage, departments: rows };
 }
 
@@ -330,10 +333,12 @@ export class PolicyController {
         await c.query('DELETE FROM removable_storage_departments WHERE company_id = app_company_id() AND lower(btrim(department)) <> ALL($1::text[])',
           [b.departments.map((d) => d.department.toLowerCase())]);
         await c.query(
-          `INSERT INTO removable_storage_departments AS r (company_id, department, block)
-           SELECT app_company_id(), x.department, x.block FROM jsonb_to_recordset($1) AS x(department text, block bool)
-           ON CONFLICT (company_id, lower(btrim(department))) DO UPDATE SET department = excluded.department, block = excluded.block
-             WHERE (r.department, r.block) IS DISTINCT FROM (excluded.department, excluded.block)`,
+          `INSERT INTO removable_storage_departments AS r (company_id, department, block, allow_dev_devices)
+           SELECT app_company_id(), x.department, x.block, x.allow_dev_devices
+             FROM jsonb_to_recordset($1) AS x(department text, block bool, allow_dev_devices bool)
+           ON CONFLICT (company_id, lower(btrim(department))) DO UPDATE
+             SET department = excluded.department, block = excluded.block, allow_dev_devices = excluded.allow_dev_devices
+             WHERE (r.department, r.block, r.allow_dev_devices) IS DISTINCT FROM (excluded.department, excluded.block, excluded.allow_dev_devices)`,
           [JSON.stringify(b.departments)],
         );
       }

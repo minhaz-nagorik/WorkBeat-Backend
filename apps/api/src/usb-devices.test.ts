@@ -67,11 +67,16 @@ test('removable storage: a department listed twice in another case is refused', 
   assert.equal(storageBody.safeParse({ departments: [{ department: 'Design', block: true }, { department: ' design ', block: false }] }).success, false);
   assert.ok(storageBody.safeParse({ company: false }).success);
   assert.ok(storageBody.safeParse({}).success);
+  assert.equal(storageBody.safeParse({ departments: [{ department: 'Dev' }] }).success, false, 'a department needs one setting');
+  assert.deepEqual(storageBody.parse({ departments: [{ department: 'Dev', allow_dev_devices: true }] }).departments,
+    [{ department: 'Dev', block: null, allow_dev_devices: true }], 'an old client without allow_dev_devices still works');
 });
 
 test('removable storage: the approval summary names what changes', () => {
   assert.equal(removableStorageSummary({ company: false, departments: [{ department: 'Design', block: true }] }),
-    'Allow USB storage for the whole company; USB storage by department: Design blocked');
+    'Allow USB storage for the whole company; USB storage by department: Design storage blocked');
+  assert.equal(removableStorageSummary({ departments: [{ department: 'Dev', block: null, allow_dev_devices: true }] }),
+    'USB storage by department: Dev dev devices allowed');
   assert.equal(removableStorageSummary({ departments: [] }), 'Remove every department setting for USB storage');
   assert.equal(removableStorageSummary({}), 'Change the USB storage settings');
 });

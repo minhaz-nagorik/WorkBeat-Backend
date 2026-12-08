@@ -28,12 +28,17 @@ const invitee = (x: Ctx) => one(x.c, 'SELECT email FROM invitations WHERE id = $
 const forDepts = (ds: unknown, none: string) => (Array.isArray(ds) && ds.length ? ` for the ${ds.join(', ')} department${ds.length > 1 ? 's' : ''}` : none);
 const CATEGORY: Record<string, string> = { productive: 'productive', neutral: 'neutral', unproductive: 'unproductive' };
 
+// "Design storage allowed and dev devices allowed"; a null setting is left out.
+const deptText = (d: any) => `${d?.department} ${[
+  ...(typeof d?.block === 'boolean' ? [`storage ${d.block ? 'blocked' : 'allowed'}`] : []),
+  ...(typeof d?.allow_dev_devices === 'boolean' ? [`dev devices ${d.allow_dev_devices ? 'allowed' : 'not allowed'}`] : []),
+].join(' and ')}`;
 // control-usb-devices: "Block USB storage for the whole company; USB storage by department: Design allowed, Sales blocked".
 export function removableStorageSummary(body: any): string {
   const parts = [
     ...(typeof body?.company === 'boolean' ? [`${body.company ? 'Block' : 'Allow'} USB storage for the whole company`] : []),
     ...(Array.isArray(body?.departments)
-      ? [body.departments.length ? `USB storage by department: ${body.departments.map((d: any) => `${d?.department} ${d?.block ? 'blocked' : 'allowed'}`).join(', ')}`
+      ? [body.departments.length ? `USB storage by department: ${body.departments.map(deptText).join(', ')}`
         : 'Remove every department setting for USB storage'] : []),
   ];
   return (parts.join('; ') || 'Change the USB storage settings').slice(0, 300);

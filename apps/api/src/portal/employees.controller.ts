@@ -71,11 +71,13 @@ const settingsBody = z.object({
   activity: z.boolean(), app_usage: z.boolean(), window_titles: z.boolean(), website_visits: z.boolean(),
   screenshot_interval_seconds: z.union([z.literal(0), z.literal(600), z.literal(1800), z.literal(3600)]),
   block_removable_storage: z.boolean().nullable().optional(), // null = follow the department or company; absent = unchanged
+  allow_dev_devices: z.boolean().nullable().optional(), // B49; null = follow the department; absent = unchanged
 });
 // screenshot_tier: the console offers only intervals the plan allows, without reading billing (staff-managed).
 const SETTINGS = `SELECT activity, app_usage, window_titles, website_visits, screenshot_interval_seconds,
     (SELECT screenshot_tier FROM licenses) AS screenshot_tier,
-    block_removable_storage, removable_storage_blocked(employee_id) AS block_removable_storage_effective
+    block_removable_storage, removable_storage_blocked(employee_id) AS block_removable_storage_effective,
+    allow_dev_devices, dev_devices_allowed(employee_id) AS allow_dev_devices_effective
   FROM employee_monitoring_settings WHERE employee_id = $1`;
 const REASONS = ['annual_leave', 'sick_leave', 'personal', 'offsite_training', 'other'] as const;
 const PAUSE = `id, starts_at, ends_at, reason, note, created_by, (SELECT name FROM users u WHERE u.id = created_by) AS created_by_name, cancelled_at,
@@ -267,9 +269,11 @@ export class EmployeesController {
       await c.query(
         `UPDATE employee_monitoring_settings SET activity = $2, app_usage = $3, window_titles = $4, website_visits = $5,
                 screenshot_interval_seconds = $6, updated_by = $7,
-                block_removable_storage = CASE WHEN $8 THEN $9::bool ELSE block_removable_storage END
+                block_removable_storage = CASE WHEN $8 THEN $9::bool ELSE block_removable_storage END,
+                allow_dev_devices = CASE WHEN $10 THEN $11::bool ELSE allow_dev_devices END
           WHERE employee_id = $1`,
-        [e.id, b.activity, b.app_usage, b.window_titles, b.website_visits, iv, u.id, b.block_removable_storage !== undefined, b.block_removable_storage ?? null],
+        [e.id, b.activity, b.app_usage, b.window_titles, b.website_visits, iv, u.id, b.block_removable_storage !== undefined, b.block_removable_storage ?? null,
+         b.allow_dev_devices !== undefined, b.allow_dev_devices ?? null],
       );
       // Read after the write: the effective value is worked out from the stored row.
       return { data: (await c.query(SETTINGS, [e.id])).rows[0] };

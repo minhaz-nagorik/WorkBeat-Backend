@@ -11,7 +11,8 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
   const { rows: [p] } = await c.query(
     `SELECT d.os, d.agent_version, c.idle_threshold_seconds, c.min_agent_version, c.uninstall_token_hash,
             c.notice_text, c.notice_version, l.screenshot_tier, tier_interval(l.screenshot_tier) AS tier_min, s.activity, s.app_usage, s.window_titles,
-            s.website_visits, s.screenshot_interval_seconds, removable_storage_blocked(d.employee_id) AS block_removable_storage
+            s.website_visits, s.screenshot_interval_seconds, removable_storage_blocked(d.employee_id) AS block_removable_storage,
+            dev_devices_allowed(d.employee_id) AS allow_dev_devices
        FROM devices d JOIN companies c ON c.id = d.company_id JOIN licenses l ON l.company_id = c.id
        JOIN employee_monitoring_settings s ON s.employee_id = d.employee_id
       WHERE d.id = $1`,
@@ -50,6 +51,7 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
     monitoring_features: { activity: p.activity, app_usage: p.app_usage, window_titles: p.window_titles, website_visits: p.website_visits },
     monitoring_pauses: pauses.rows,
     block_removable_storage: p.block_removable_storage, // employee, else department, else company (B44)
+    allow_dev_devices: p.allow_dev_devices, // employee, else department, else false (B49)
   };
   const body = JSON.stringify({ data });
   return { body, etag: `"${sha256(body).slice(0, 32)}"` };

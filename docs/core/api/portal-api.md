@@ -567,13 +567,13 @@ Notes: append-only; each row belongs to the binding (device row) that sent it.
 Roles: company_admin, manager (own team) · Spec: [`monitoring-settings`][monitoring-settings]
 The employee's monitoring switches.
 Request: none.
-Response `200`: `activity` bool, `app_usage` bool, `window_titles` bool, `website_visits` bool, `screenshot_interval_seconds` enum(0\|600\|1800\|3600), `screenshot_tier` enum(off\|light\|standard\|intensive) (the company's plan; intervals faster than it are refused, B29), `block_removable_storage` bool\|null (null = follow the department or company), `block_removable_storage_effective` bool (what the agent receives, B44).
+Response `200`: `activity` bool, `app_usage` bool, `window_titles` bool, `website_visits` bool, `screenshot_interval_seconds` enum(0\|600\|1800\|3600), `screenshot_tier` enum(off\|light\|standard\|intensive) (the company's plan; intervals faster than it are refused, B29), `block_removable_storage` bool\|null (null = follow the department or company), `block_removable_storage_effective`, `allow_dev_devices` (bool or null) and `allow_dev_devices_effective` (B49) bool (what the agent receives, B44).
 Errors: `403 FORBIDDEN` (it_admin); `404 NOT_FOUND`.
 
 ### `PUT /v1/employees/:id/monitoring-settings`
 Roles: company_admin · Spec: [`monitoring-settings`][monitoring-settings]
 Change the employee's monitoring switches.
-Request: `activity`, `app_usage`, `window_titles`, `website_visits` (bool) and `screenshot_interval_seconds` (int). All five are required. Optional `block_removable_storage` (`true`, `false`, `null`); absent keeps the stored value.
+Request: `activity`, `app_usage`, `window_titles`, `website_visits` (bool) and `screenshot_interval_seconds` (int). All five are required. Optional `allow_dev_devices` (`true`, `false` or `null` to follow the department; absent = unchanged, B49). Optional `block_removable_storage` (`true`, `false`, `null`); absent keeps the stored value.
 Response `200`: the fields as in GET.
 Errors:
 

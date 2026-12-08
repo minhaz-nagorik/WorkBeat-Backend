@@ -59,6 +59,8 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
   `collection_notice` (`{ text, version }`), `monitoring_features`
   (`{ activity, app_usage, window_titles, website_visits }`), `monitoring_pauses[]`,
   `block_removable_storage` (boolean, always sent, resolved employee → department → company, B44).
+  `allow_dev_devices` (boolean, always sent, resolved employee → department → `false`, B49): when false and storage
+  blocking is on, the macOS agent blocks iPhone Finder file sharing; Windows ignores it.
   Pauses are the employee's and the company's (B38), in the same shape; they may overlap, and the heartbeat's
   `monitoring_pause` is then the one in force that ends last.
 - **Activity batch:** `batch_id` (= `Idempotency-Key`) and four arrays whose rows mirror the

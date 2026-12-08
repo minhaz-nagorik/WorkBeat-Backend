@@ -48,3 +48,19 @@ A change of `companies.block_removable_storage` SHALL raise the company's `polic
 #### Scenario: Follow the department again
 - **WHEN** an admin puts the settings with `block_removable_storage` null
 - **THEN** the response has `block_removable_storage` null and `block_removable_storage_effective` the department or company value
+
+### Requirement: Can use dev devices
+<!-- source: B49 · owner 8 Dec 2026 -->
+The policy SHALL carry `allow_dev_devices`: the employee's `allow_dev_devices`, else their department's, else `false`; there is no company level. A department entry of `PUT /v1/policy/removable-storage` MUST take `block` and `allow_dev_devices`, each a boolean or null, with at least one set (`422` otherwise). The monitoring settings MUST take and return `allow_dev_devices` and `allow_dev_devices_effective`.
+
+#### Scenario: The Dev team may use dev devices
+- **WHEN** an admin puts the department `Dev` with `allow_dev_devices` true and `block` null
+- **THEN** every Dev employee's next policy has `allow_dev_devices` true and storage still follows the company
+
+#### Scenario: One person is excluded
+- **WHEN** a Dev employee's monitoring settings set `allow_dev_devices` false
+- **THEN** that employee's policy has `allow_dev_devices` false
+
+#### Scenario: A department with no setting
+- **WHEN** a department entry has `block` and `allow_dev_devices` both null
+- **THEN** the response is `422` and nothing changes
