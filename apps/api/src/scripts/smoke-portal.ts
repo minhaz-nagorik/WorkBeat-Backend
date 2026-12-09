@@ -453,6 +453,10 @@ async function main() {
   assert.equal(expect(await call('POST', `/v1/changes/${own.id}/approve`, admin2.token), 200).change.status, 'approved');
   const itAsk = expect(await call('POST', '/v1/block-rules', it.token, { type: 'domain', pattern: `w-${dom}` }), 202).change;
   assert.equal(expect(await call('POST', `/v1/changes/${itAsk.id}/approve`, admin2.token), 200).change.status, 'approved', 'any admin approves a member alone');
+  // A member checks a CSV (read-only, runs now), then the import itself waits for approval.
+  const itCsv = `type,app or website,count as,department\nwebsite,itcsv-${run}.example,productive,\n`, csvType = { 'content-type': 'text/csv' };
+  assert.equal(expect(await call('POST', '/v1/productivity-rules/import/check', it.token, itCsv, csvType), 200).rows, 1);
+  expect(await call('POST', '/v1/productivity-rules/import', it.token, itCsv, csvType), 202);
   // A deferred invitation is a trial run: no email until approved, then one email whose link works; approved once only.
   const lateEmail = `deferred-${run}@example.test`;
   const deferredInv = expect(await call('POST', '/v1/team/invitations', admin, { email: lateEmail, role: 'company_admin' }), 202).change;

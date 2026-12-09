@@ -170,7 +170,7 @@ export class PolicyController {
   @HttpCode(200)
   async checkProductivityImport(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
-      await portalUser(c, req, 'policy.edit');
+      await portalUser(c, req, 'policy.edit', { direct: true }); // read-only: a member checks before the import waits for approval
       const { rows, invalid } = await checkProductivity(c, req.body);
       return { data: { rows: rows.length, invalid } };
     });
@@ -197,7 +197,7 @@ export class PolicyController {
   @HttpCode(200)
   async checkBlockImport(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
-      await portalUser(c, req, 'policy.edit');
+      await portalUser(c, req, 'policy.edit', { direct: true }); // read-only: a member checks before the import waits for approval
       const { rows, invalid, warnings } = await checkBlock(c, req.body);
       return { data: { rows: rows.length, invalid, warnings } };
     });
@@ -223,7 +223,7 @@ export class PolicyController {
   @HttpCode(200)
   async checkSensitiveImport(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
-      await portalUser(c, req, 'policy.edit');
+      await portalUser(c, req, 'policy.edit', { direct: true }); // read-only: a member checks before the import waits for approval
       const { rows, invalid } = await checkSensitive(c, req.body);
       return { data: { rows: rows.length, invalid } };
     });

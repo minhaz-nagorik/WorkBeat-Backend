@@ -18,11 +18,15 @@ The API SHALL offer `POST /v1/productivity-rules/import`, `POST /v1/block-rules/
 
 ### Requirement: Every import line is checked before anything is added
 <!-- source: product owner 5 Dec 2026 -->
-Each list's `/check` route SHALL answer `200 { rows, invalid }` and write nothing. A line MUST pass the checks its list's single add route makes. A line is also invalid when its entry is on another line (`repeated`) or already on the list (`exists`). If any line is invalid, the import MUST answer `422 VALIDATION_FAILED` with `lines` and `invalid`, and add nothing.
+Each list's `/check` route SHALL answer `200 { rows, invalid }`, write nothing and never wait for approval, for anyone whose role may change that list. A line MUST pass the checks its list's single add route makes. A line is also invalid when its entry is on another line (`repeated`) or already on the list (`exists`). If any line is invalid, the import MUST answer `422 VALIDATION_FAILED` with `lines` and `invalid`, and add nothing.
 
 #### Scenario: A bad line
 - **WHEN** one line of a block-list file is `https://x.com/a`
 - **THEN** `/check` lists that line with `pattern_invalid`, and the import answers `422` and adds nothing
+
+#### Scenario: A custom role checks a file
+- **WHEN** a member whose role has `policy.edit` sends a productivity file to `/check`
+- **THEN** it answers `200`, and the import itself answers `202` and waits for approval
 
 #### Scenario: A rule already exists
 - **WHEN** a productivity line matches an existing rule's department, type and app or website, ignoring case

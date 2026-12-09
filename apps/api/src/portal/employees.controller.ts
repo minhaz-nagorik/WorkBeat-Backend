@@ -158,7 +158,7 @@ export class EmployeesController {
   @HttpCode(200) // read-only check (employee-directory); Nest would answer 201
   async importCheck(@Req() req: FastifyRequest) {
     return this.db.tx(async (c) => {
-      await portalUser(c, req, 'employees.edit');
+      await portalUser(c, req, 'employees.edit', { direct: true }); // read-only: a member checks before the import waits for approval
       const { rows, invalid } = await checkImport(c, req.body);
       return { data: { rows: rows.length, invalid } };
     });
