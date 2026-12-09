@@ -8,6 +8,7 @@ The API runs scheduled work only when the scheduler calls a `/cron/<job>` route 
 | `workbeat-cron@usage-summary.timer` | hourly | `/cron/usage-summary` |
 | `workbeat-cron@token-expiry.timer` | hourly | `/cron/token-expiry` |
 | `workbeat-cron@alert-digest.timer` | hourly | `/cron/alert-digest` |
+| `workbeat-cron@agent-uploads.timer` | hourly at :15 | `/cron/agent-uploads` |
 | `workbeat-cron@cleanup.timer` | daily 02:00 | `/cron/cleanup`, called again while it answers `"more":true` (at most 12 calls) |
 
 These are all the jobs. There is no `heartbeat-check` or `domain-verify` job (B33,
@@ -21,7 +22,7 @@ sudo install -m 600 /dev/null /etc/workbeat/cron.env
 sudoedit /etc/workbeat/cron.env        # API_URL=https://<api host>  and  CRON_SECRET=<the API's value>
 sudo cp db/cron/workbeat-cron@.service db/cron/workbeat-cron@*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now workbeat-cron@usage-summary.timer workbeat-cron@token-expiry.timer workbeat-cron@alert-digest.timer workbeat-cron@cleanup.timer
+sudo systemctl enable --now workbeat-cron@usage-summary.timer workbeat-cron@token-expiry.timer workbeat-cron@alert-digest.timer workbeat-cron@agent-uploads.timer workbeat-cron@cleanup.timer
 ```
 
 ## Check

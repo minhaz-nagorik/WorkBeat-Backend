@@ -10,6 +10,7 @@ three times (rule 8). The mechanism is specified in `run-scheduled-jobs` (`cron-
 |---|---|---|---|---|
 | `/cron/token-expiry` | `0 * * * *` | Deletes unused enrollment tokens past `expires_at`; used tokens stay | `run-scheduled-jobs` (`cron-routes`) | Under a second |
 | `/cron/alert-digest` | `0 * * * *` | Emails each company with hourly or daily alert delivery one list of the tamper events since its last digest (24 h apart for daily); instant delivery is sent when the event arrives | alert emails | Under a second |
+| `/cron/agent-uploads` | `15 * * * *` | Emails every WorkBeat staff member once about each agent package in R2 (`pnpm upload-agent`) that is not published yet, with a link to Agent releases | B50 | Under a second |
 | `/cron/usage-summary` | `0 * * * *` | Deletes each company's summaries past retention, then builds the summary of every finished company day not built yet, newest first | `summarize-usage` (`usage-summaries`) | Seconds once caught up; after deploy or a timezone change it backfills up to 90 days per company and returns `more: true` until done |
 | `/cron/cleanup` | `0 2 * * *` | Ensures monthly partitions, deletes each company's activity and screenshots past retention in batches, deletes old `ingest_batches` and resolved old tamper events, drops partitions past 90 days (screenshots not yet, task 3.2) | `run-scheduled-jobs` (`data-retention`) | Up to the time budget in `packages/shared`; may return `more: true` |
 

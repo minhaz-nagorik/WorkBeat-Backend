@@ -1,0 +1,10 @@
+# /cron/agent-uploads hourly: emails WorkBeat staff about agent packages uploaded but not published (B50).
+[Unit]
+Description=WorkBeat agent upload emails, hourly
+
+[Timer]
+OnCalendar=*-*-* *:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

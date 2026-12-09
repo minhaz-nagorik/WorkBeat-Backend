@@ -87,6 +87,16 @@ export class Storage {
     return { size, sha256: hash.digest('hex') };
   }
 
+  // Every key under agents/ (B50). shortcut: the first 1000 keys only; page with continuation-token past that.
+  async agentKeys(): Promise<string[]> {
+    const r2 = this.r2;
+    const url = presign({ method: 'GET', host: new URL(r2.endpoint).host, path: `/${r2.bucket}`, region: 'auto', accessKeyId: r2.accessKeyId,
+      secretAccessKey: r2.secretAccessKey, date: new Date(), expires: 60, query: { 'list-type': '2', prefix: 'agents/' } });
+    const r = await fetch(url, { signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
+    if (!r.ok) throw new Error(`R2 LIST ${r.status}`);
+    return [...(await r.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
+  }
+
   async remove(bucket: Bucket, path: string) {
     const r = await fetch(this.r2Url('DELETE', bucket, path, 60), { method: 'DELETE', signal: AbortSignal.timeout(R2_TIMEOUT_MS) });
     if (!r.ok && r.status !== 404) throw new Error(`R2 DELETE ${r.status}`);
