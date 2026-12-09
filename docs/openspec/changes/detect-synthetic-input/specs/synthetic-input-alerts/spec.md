@@ -1,8 +1,16 @@
 ## ADDED Requirements
 
+### Requirement: synthetic_input alerts are paused
+<!-- source: B37 · owner 9 Dec 2026 -->
+The API MUST NOT raise a `synthetic_input` event until the owner brings the alert back. It SHALL still store each bucket's `input_origin` and leave `synthetic_samples` out of activity. The requirements below apply only once the alert is back.
+
+#### Scenario: A script keeps the employee active while paused
+- **WHEN** a batch holds a bucket with 12 synthetic samples from `python3.11`
+- **THEN** no `synthetic_input` event is stored, and those samples are not counted as activity
+
 ### Requirement: Software-driven activity raises a synthetic_input event
 <!-- source: B37 -->
-After a batch is stored, the API SHALL raise a tamper event `synthetic_input` for the device when any stored bucket of that batch has `synthetic_samples` of at least `syntheticAlertSamples`, whatever program posted them, or `unattributed_samples` of at least `unattributedAlertSamples`.
+Once the alert is back, after a batch is stored, the API SHALL raise a tamper event `synthetic_input` for the device when any stored bucket of that batch has `synthetic_samples` of at least `syntheticAlertSamples`, whatever program posted them, or `unattributed_samples` of at least `unattributedAlertSamples`.
 
 #### Scenario: A script keeps the employee active
 - **WHEN** a batch holds a bucket with 12 synthetic samples from `python3.11`

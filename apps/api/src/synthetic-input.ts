@@ -34,7 +34,12 @@ export function syntheticFinding(buckets: OriginBucket[]) {
 }
 
 // Inside the ingest transaction. Returns the alert to send after commit (a rolled-back batch sends nothing).
+// shortcut: paused (owner, 9 Dec 2026), unattributed input raised too many false alerts. Buckets still store
+// input_origin and synthetic samples still leave activity; set to false to bring the alert back.
+const ALERT_PAUSED = true;
+
 export async function raiseSyntheticInput(c: Q, deviceId: string, buckets: OriginBucket[]): Promise<() => void> {
+  if (ALERT_PAUSED) return () => {};
   const detail = syntheticFinding(buckets);
   if (!detail) return () => {};
   // Two batches of one device at once must not both open an event.
