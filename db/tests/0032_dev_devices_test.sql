@@ -15,9 +15,9 @@ CREATE FUNCTION pg_temp.v(emp uuid) RETURNS bigint LANGUAGE sql AS
 SET LOCAL app.scope = 'system';
 INSERT INTO companies (id, name, slug, status, uninstall_token_hash, uninstall_token_ciphertext, notice_text, timezone) VALUES
   ('aaaaaaaa-0000-0000-0000-000000000032', 'Acme', 'acme32', 'active', 'u32', '\x00', 'notice', 'UTC');
-INSERT INTO employees (id, company_id, name, email, department) VALUES
-  ('aaaaaaaa-0000-0000-0000-0000000032e1', 'aaaaaaaa-0000-0000-0000-000000000032', 'Rina', 'rina32@test.example', 'Dev'),
-  ('aaaaaaaa-0000-0000-0000-0000000032e2', 'aaaaaaaa-0000-0000-0000-000000000032', 'Sami', 'sami32@test.example', 'Sales');
+INSERT INTO employees (id, company_id, name, email, departments) VALUES
+  ('aaaaaaaa-0000-0000-0000-0000000032e1', 'aaaaaaaa-0000-0000-0000-000000000032', 'Rina', 'rina32@test.example', '{Dev}'),
+  ('aaaaaaaa-0000-0000-0000-0000000032e2', 'aaaaaaaa-0000-0000-0000-000000000032', 'Sami', 'sami32@test.example', '{Sales}');
 
 SELECT pg_temp.ok(NOT dev_devices_allowed('aaaaaaaa-0000-0000-0000-0000000032e1'), 'no setting anywhere: not allowed');
 SELECT pg_temp.ok(pg_temp.fails($q$INSERT INTO removable_storage_departments (company_id, department)

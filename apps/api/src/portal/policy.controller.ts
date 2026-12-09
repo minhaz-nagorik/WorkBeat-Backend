@@ -80,7 +80,7 @@ async function checkBlock(c: Tx, body: unknown) {
     return { row: scope.map((department) => ({ type: 'domain', pattern, reason: reason || null, department })),
       key: scope.map((d) => `${(d ?? '').toLowerCase()}|${pattern}`), reasons };
   }, taken);
-  const known = await keys(c, "SELECT DISTINCT lower(btrim(department)) AS k FROM employees WHERE company_id = app_company_id() AND department IS NOT NULL");
+  const known = await keys(c, 'SELECT DISTINCT unnest(dept_keys(departments)) AS k FROM employees WHERE company_id = app_company_id()');
   const warnings = csv.flatMap((l, i) => (deptsOf(l).some((d) => !known.has(d.toLowerCase())) ? [{ line: i + 1, reasons: ['department_unknown'] }] : []));
   return { ...checked, warnings };
 }

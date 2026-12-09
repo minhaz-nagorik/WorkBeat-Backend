@@ -8,7 +8,7 @@ import { baseUrl } from '../http';
 import { Storage, thumbPath } from '../storage';
 import { isDay, localTime, MAX_RANGE_DAYS } from './reports.controller';
 import { listDevices } from './devices.controller';
-import { IMPORT_MAX_ROWS, parseCsv } from './csv-import';
+import { employeeCells, IMPORT_MAX_ROWS, parseCsv } from './csv-import';
 
 // Fallback for agents that do not report input: a 10-minute bucket is closed by the next sample and
 // sent with the next 10-minute sync, so a working employee's newest one can be ~31 minutes old.
@@ -54,7 +54,7 @@ async function withPresence(c: Tx, rows: any[]) {
   });
 }
 
-const FULL = 'id, name, email, department, manager_user_id';
+const FULL = 'id, name, email, departments, manager_user_id';
 const bulkDeleteBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(5000) }); // 5000: "select everyone" in one request
 const SCREENSHOT_VIEW_SECONDS = 5 * 60;
 // Tiles load the thumbnail when the agent sent one, else the full JPEG, so pages stay small.
@@ -64,7 +64,8 @@ const optText = (max: number) => z.string().trim().max(max).nullish().transform(
 const employeeBody = z.object({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().toLowerCase().email().max(254), // required: identifies the person and dedupes imports
-  department: optText(200),
+  // several-departments: trimmed, blanks dropped, a repeat in any case kept once; [] = none
+  departments: z.array(z.string().trim().max(200)).max(50).transform(uniqueDepts),
   manager_user_id: z.string().uuid().nullish(),
 });
 const settingsBody = z.object({
@@ -84,13 +85,19 @@ const PAUSE = `id, starts_at, ends_at, reason, note, created_by, (SELECT name FR
   CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' WHEN ends_at <= now() THEN 'ended'
        WHEN starts_at <= now() THEN 'active' ELSE 'scheduled' END AS status`;
 
+export function uniqueDepts(ds: string[]) {
+  const seen = new Map<string, string>();
+  for (const d of ds) if (d && !seen.has(d.toLowerCase())) seen.set(d.toLowerCase(), d);
+  return [...seen.values()];
+}
+
 async function assertManager(c: Tx, id: string | null | undefined) {
   if (!id) return;
   const r = await c.query(`SELECT 1 FROM users WHERE id = $1 AND ${TEAM_LEAD}`, [id]);
   if (!r.rowCount) throw new ApiError(422, 'VALIDATION_FAILED', 'manager_user_id is not an enabled user of a team-only role', { fields: ['manager_user_id'] });
 }
 
-export type ImportReason = 'name_required' | 'email_invalid' | 'email_repeated' | 'email_exists' | 'manager_unknown';
+export type ImportReason = 'name_required' | 'email_invalid' | 'email_repeated' | 'email_exists' | 'manager_unknown' | 'department_invalid';
 
 // Validates every row of an import CSV; lines are 1-based data rows (header not counted).
 async function checkImport(c: Tx, body: unknown) {
@@ -104,10 +111,10 @@ async function checkImport(c: Tx, body: unknown) {
   const taken = new Set(existing.map((r) => r.email));
   const count = new Map<string, number>();
   csv.forEach((r) => { const e = (r[1] ?? '').trim().toLowerCase(); count.set(e, (count.get(e) ?? 0) + 1); });
-  const rows: { name: string; email: string; department: string | null; manager_user_id: string | null }[] = [];
+  const rows: { name: string; email: string; departments: string[]; manager_user_id: string | null }[] = [];
   const invalid: { line: number; reasons: ImportReason[] }[] = [];
   csv.forEach((r, i) => {
-    const [name = '', mail = '', dept = '', mgr = ''] = r.map((v) => v.trim());
+    const { name, mail, departments, mgr } = employeeCells(r);
     const email = mail.toLowerCase(), line = i + 1, reasons: ImportReason[] = [];
     const manager = mgr ? managers.find((m) => m.email === mgr.toLowerCase()) : null;
     if (!name) reasons.push('name_required');
@@ -115,8 +122,9 @@ async function checkImport(c: Tx, body: unknown) {
     else if (count.get(email)! > 1) reasons.push('email_repeated');
     if (taken.has(email)) reasons.push('email_exists');
     if (mgr && !manager) reasons.push('manager_unknown');
+    if (!employeeBody.shape.departments.safeParse(departments).success) reasons.push('department_invalid');
     if (reasons.length) invalid.push({ line, reasons });
-    rows.push({ name, email, department: dept || null, manager_user_id: manager?.id ?? null });
+    rows.push({ name, email, departments, manager_user_id: manager?.id ?? null });
   });
   return { rows, invalid };
 }
@@ -146,8 +154,8 @@ export class EmployeesController {
       const b = parse(employeeBody, raw);
       await assertManager(c, b.manager_user_id);
       const { rows: [e] } = await c.query( // employees_email unique → 409
-        `INSERT INTO employees (company_id, name, email, department, manager_user_id) VALUES ($1, $2, $3, $4, $5) RETURNING ${FULL}`,
-        [u.company_id, b.name, b.email ?? null, b.department, b.manager_user_id ?? null],
+        `INSERT INTO employees (company_id, name, email, departments, manager_user_id) VALUES ($1, $2, $3, $4, $5) RETURNING ${FULL}`,
+        [u.company_id, b.name, b.email ?? null, b.departments ?? [], b.manager_user_id ?? null],
       );
       res.status(201);
       return { data: e };
@@ -171,9 +179,9 @@ export class EmployeesController {
       const { rows, invalid } = await checkImport(c, req.body);
       if (invalid.length) throw new ApiError(422, 'VALIDATION_FAILED', 'Invalid rows', { lines: invalid.map((x) => x.line), invalid });
       await c.query( // employees_email unique: a concurrent import of the same email → 409, nothing written
-        `INSERT INTO employees (company_id, name, email, department, manager_user_id)
-         SELECT $1, x.name, x.email, x.department, x.manager_user_id
-           FROM jsonb_to_recordset($2) AS x(name text, email text, department text, manager_user_id uuid)`,
+        `INSERT INTO employees (company_id, name, email, departments, manager_user_id)
+         SELECT $1, x.name, x.email, x.departments, x.manager_user_id
+           FROM jsonb_to_recordset($2) AS x(name text, email text, departments text[], manager_user_id uuid)`,
         [u.company_id, JSON.stringify(rows)],
       );
       res.status(201);
@@ -199,10 +207,10 @@ export class EmployeesController {
       await assertManager(c, b.manager_user_id);
       const { rows: [r] } = await c.query(
         `UPDATE employees SET name = coalesce($2, name),
-                email = CASE WHEN $3 THEN $4 ELSE email END, department = CASE WHEN $5 THEN $6 ELSE department END,
+                email = CASE WHEN $3 THEN $4 ELSE email END, departments = CASE WHEN $5 THEN $6::text[] ELSE departments END,
                 manager_user_id = CASE WHEN $7 THEN $8::uuid ELSE manager_user_id END
           WHERE id = $1 RETURNING ${FULL}`,
-        [e.id, b.name ?? null, 'email' in b, b.email ?? null, 'department' in b, b.department ?? null, 'manager_user_id' in b, b.manager_user_id ?? null],
+        [e.id, b.name ?? null, 'email' in b, b.email ?? null, 'departments' in b, b.departments ?? null, 'manager_user_id' in b, b.manager_user_id ?? null],
       );
       return { data: r };
     });

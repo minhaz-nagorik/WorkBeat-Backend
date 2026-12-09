@@ -384,7 +384,7 @@ async function main() {
   expect(await call('GET', `/v1/employees/${bob.id}`, mgr.token), 404, 'NOT_FOUND');
   const itList = expect(await call('GET', '/v1/employees', it.token), 200);
   assert.ok('presence' in itList[0] && 'manager_user_id' in itList[0], 'it_admin sees the admin fields (round 6)');
-  expect(await call('PATCH', `/v1/employees/${bob.id}`, admin, { department: 'Ops' }), 200);
+  assert.deepEqual(expect(await call('PATCH', `/v1/employees/${bob.id}`, admin, { departments: ['Ops', ' ops ', 'Eng'] }), 200).departments, ['Ops', 'Eng']);
   const csv = `\uFEFFname,email,department,manager email\r\nCara ${run},cara-${run}@example.test,Sales,${mgr.email}\r\nAda again,ada-${run}@example.test,,\r\n`;
   const chk = expect(await call('POST', '/v1/employees/import/check', it.token, csv, { 'content-type': 'text/csv' }), 200); // read-only: no approval
   assert.deepEqual([chk.rows, chk.invalid], [2, [{ line: 2, reasons: ['email_exists'] }]]);

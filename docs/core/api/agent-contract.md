@@ -30,7 +30,7 @@ Clients branch on HTTP status and `code`, never on `error`. Every response carri
 ## Payload fields
 
 - **Licence validation:** step 1 sends nothing but the header and returns `company_name` and
-  `employees[]` (`id`, `name`, `email`, `department`). Step 2 sends `employee_id` and `os` (older
+  `employees[]` (`id`, `name`, `email`, `department`: a string, the employee's departments joined with `, `, or null; several-departments). Step 2 sends `employee_id` and `os` (older
   Setups also send `arch`, accepted and unused: one package per platform, B41) and also returns `enrollment_token` (single-use, 24 h), `package_url` (short-lived signed) and
   `package_sha256` (B8).
 - **Enroll request:** `hostname`, `os` (`macos` \| `windows`), `os_version`, `arch`, `model`,

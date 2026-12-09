@@ -17,20 +17,22 @@ export const MAX_RANGE_DAYS = 90;
 export const PDF_MAX_DAYS = 31;
 const CATEGORIES = ['productive', 'neutral', 'unproductive'];
 // Category of an app name or domain from the rules, at read time (never stored, PRD), for an employee
-// whose department key is `dept` (DEPT of employees.department): their department's rules first, then
-// the company's (department-productivity-rules); among domains the longest match wins.
+// whose department keys are `dept` (DEPT of employees.departments): a rule of any of their departments first, then
+// the company's (department-productivity-rules); among domains the longest match wins; then productive before
+// neutral before unproductive (several-departments: departments that disagree, productive wins).
 // Every query here names company_id itself: the RLS predicate (with its OR) is never an index condition.
-const DEPT = (col: string) => `coalesce(lower(btrim(${col})), '')`;
-const forDept = (dept: string) => `(r.department IS NULL OR lower(btrim(r.department)) = ${dept})`;
+const DEPT = (col: string) => `dept_keys(${col})`;
+const forDept = (dept: string) => `(r.department IS NULL OR lower(btrim(r.department)) = ANY (${dept}))`;
+const BEST = `array_position(ARRAY['productive', 'neutral', 'unproductive'], r.category)`;
 const appCat = (col: string, dept: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'app'
-  AND lower(r.pattern) = lower(${col}) AND ${forDept(dept)} ORDER BY r.department IS NULL LIMIT 1), 'neutral')`;
+  AND lower(r.pattern) = lower(${col}) AND ${forDept(dept)} ORDER BY r.department IS NULL, ${BEST} LIMIT 1), 'neutral')`;
 const domCat = (col: string, dept: string) => `coalesce((SELECT r.category FROM productivity_rules r WHERE r.company_id = app_company_id() AND r.match_type = 'domain'
   AND (lower(${col}) = lower(r.pattern) OR lower(${col}) LIKE '%.' || lower(r.pattern)) AND ${forDept(dept)}
-  ORDER BY r.department IS NULL, length(r.pattern) DESC LIMIT 1), 'neutral')`;
-const APP_CAT = appCat('a.app_name', DEPT('e.department'));
-const DOM_CAT = domCat('v.domain', DEPT('e.department'));
-// Department key of each employee in $1.
-const ED = `ed AS (SELECT id AS employee_id, ${DEPT('department')} AS dept FROM employees WHERE company_id = app_company_id() AND id = ANY ($1))`;
+  ORDER BY r.department IS NULL, length(r.pattern) DESC, ${BEST} LIMIT 1), 'neutral')`;
+const APP_CAT = appCat('a.app_name', DEPT('e.departments'));
+const DOM_CAT = domCat('v.domain', DEPT('e.departments'));
+// Department keys of each employee in $1.
+const ED = `ed AS (SELECT id AS employee_id, ${DEPT('departments')} AS dept FROM employees WHERE company_id = app_company_id() AND id = ANY ($1))`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // A real calendar day (rejects 2026-02-30, which Date.parse rolls over).
 export const isDay = (d?: string) => !!d && DATE.test(d) && !isNaN(Date.parse(d)) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
@@ -64,7 +66,7 @@ async function reportRange(c: Tx, u: User, q: Record<string, string | undefined>
   else {
     const { rows } = await c.query(
       `SELECT id FROM employees WHERE company_id = app_company_id() AND (NOT $1 OR manager_user_id = $2)
-         AND ($3::text IS NULL OR manager_user_id::text = $3) AND ($4::text IS NULL OR department = $4)`,
+         AND ($3::text IS NULL OR manager_user_id::text = $3) AND ($4::text IS NULL OR lower(btrim($4)) = ANY (dept_keys(departments)))`,
       [u.team_only, u.id, q.manager_user_id ?? null, q.department ?? null],
     );
     ids = rows.map((r) => r.id);

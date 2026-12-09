@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLines, departmentList, importLines } from './csv-import';
+import { checkLines, departmentList, employeeCells, importLines } from './csv-import';
+import { uniqueDepts } from './employees.controller';
 
 const read = ([p = '']: string[]) => ({ row: { p }, key: p.toLowerCase(), reasons: p ? [] : ['pattern_required'] });
 
@@ -33,4 +34,18 @@ test('a line with several departments gives a row and key each, and clashes on a
   assert.deepEqual(invalid, [{ line: 3, reasons: ['exists'] }]);
   const again = checkLines([['a.com', 'sales', 'support'], ['a.com', 'support']], multi, new Set());
   assert.deepEqual(again.invalid, [{ line: 1, reasons: ['repeated'] }, { line: 2, reasons: ['repeated'] }]);
+});
+
+test('employee CSV: departments by comma, quoted or not; a last cell with @ is the manager (several-departments)', () => {
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com', 'Sales, Design', 'boss@x.com']),
+    { name: 'Sara', mail: 'sara@x.com', departments: ['Sales', 'Design'], mgr: 'boss@x.com' });
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com', 'Sales', ' Design ', 'boss@x.com']).departments, ['Sales', 'Design']);
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com', 'Sales', 'Design']), { name: 'Sara', mail: 'sara@x.com', departments: ['Sales', 'Design'], mgr: '' });
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com', '', 'boss@x.com']), { name: 'Sara', mail: 'sara@x.com', departments: [], mgr: 'boss@x.com' });
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com', 'Sales', '']).departments, ['Sales']);
+  assert.deepEqual(employeeCells(['Sara', 'sara@x.com']), { name: 'Sara', mail: 'sara@x.com', departments: [], mgr: '' });
+});
+
+test('employee departments: trimmed, blanks dropped, a repeat in any case kept once', () => {
+  assert.deepEqual(uniqueDepts(['Sales', '', 'sales', 'Design']), ['Sales', 'Design']);
 });

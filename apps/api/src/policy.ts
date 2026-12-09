@@ -19,11 +19,20 @@ export async function buildPolicy(c: Tx, dev: DeviceAuth, storage: Storage, base
     [dev.device_id],
   );
   const [rules, sensitive, pauses] = await Promise.all([
-    c.query( // the company's rules plus the employee's department's (department-block-rules); department never sent
-      `SELECT r.id, r.type, r.pattern, r.reason FROM block_rules r
-        WHERE r.company_id = app_company_id()
-          AND (r.department IS NULL OR lower(btrim(r.department)) = (SELECT lower(btrim(e.department)) FROM employees e WHERE e.id = $1))
-        ORDER BY r.created_at, r.id`, [dev.employee_id]),
+    // The company's rules plus a department site only when every one of the employee's departments blocks it
+    // (department-block-rules, several-departments), once per site; department never sent.
+    c.query(
+      `WITH k AS (SELECT dept_keys(departments) AS ks FROM employees WHERE id = $1),
+            site AS (SELECT DISTINCT ON (r.type, lower(r.pattern)) r.id, r.type, r.pattern, r.reason, r.created_at
+                       FROM block_rules r, k WHERE r.company_id = app_company_id() AND r.department IS NOT NULL AND cardinality(k.ks) > 0
+                        AND lower(btrim(r.department)) = ANY (k.ks)
+                        AND k.ks <@ (SELECT array_agg(lower(btrim(o.department))) FROM block_rules o
+                                      WHERE o.company_id = r.company_id AND o.type = r.type AND lower(o.pattern) = lower(r.pattern))
+                      ORDER BY r.type, lower(r.pattern), r.created_at, r.id)
+       SELECT id, type, pattern, reason FROM (
+         SELECT id, type, pattern, reason, created_at FROM block_rules WHERE company_id = app_company_id() AND department IS NULL
+         UNION ALL SELECT id, type, pattern, reason, created_at FROM site) x
+        ORDER BY created_at, id`, [dev.employee_id]),
     c.query( // the company's own sites and WorkBeat's for every company (A19); UNION de-duplicates
       `SELECT lower(pattern) AS pattern FROM sensitive_domains WHERE company_id = app_company_id()
        UNION SELECT lower(pattern) FROM platform_sensitive_domains ORDER BY 1`,

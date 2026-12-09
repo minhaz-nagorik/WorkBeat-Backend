@@ -18,8 +18,8 @@ INSERT INTO companies (id, name, slug, status, uninstall_token_hash, uninstall_t
   ('aaaaaaaa-0000-0000-0000-000000000029', 'Acme', 'acme29', 'active', 'u29', '\x00', 'notice', 'UTC');
 INSERT INTO licenses (id, company_id, key_hash, key_ciphertext, key_last4, plan, seat_limit, screenshot_tier) VALUES
   ('aaaaaaaa-0000-0000-0000-0000000029c0', 'aaaaaaaa-0000-0000-0000-000000000029', 'k29', '\x00', 'AAAA', 'starter', 5, 'standard');
-INSERT INTO employees (id, company_id, name, email, department) VALUES
-  ('aaaaaaaa-0000-0000-0000-0000000029e1', 'aaaaaaaa-0000-0000-0000-000000000029', 'Rina', 'rina29@test.example', 'Engineering');
+INSERT INTO employees (id, company_id, name, email, departments) VALUES
+  ('aaaaaaaa-0000-0000-0000-0000000029e1', 'aaaaaaaa-0000-0000-0000-000000000029', 'Rina', 'rina29@test.example', '{Engineering}');
 
 INSERT INTO block_rules (company_id, type, pattern, department) VALUES
   ('aaaaaaaa-0000-0000-0000-000000000029', 'domain', 'facebook.com', 'Sales'),
@@ -47,10 +47,10 @@ SELECT pg_temp.ok(true, 'the scope is per type: a url rule may name a department
 
 -- A department change raises the employee's settings version.
 SELECT set_config('t29.v', policy_version::text, true) FROM employee_monitoring_settings WHERE employee_id = 'aaaaaaaa-0000-0000-0000-0000000029e1';
-UPDATE employees SET department = ' engineering ' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000029e1';
+UPDATE employees SET departments = '{engineering}' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000029e1';
 SELECT pg_temp.ok((SELECT policy_version FROM employee_monitoring_settings WHERE employee_id = 'aaaaaaaa-0000-0000-0000-0000000029e1') = current_setting('t29.v')::bigint,
-                  'a change only in case and spaces leaves the version');
-UPDATE employees SET department = 'Sales' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000029e1';
+                  'a change only in case leaves the version');
+UPDATE employees SET departments = '{Sales}' WHERE id = 'aaaaaaaa-0000-0000-0000-0000000029e1';
 SELECT pg_temp.ok((SELECT policy_version FROM employee_monitoring_settings WHERE employee_id = 'aaaaaaaa-0000-0000-0000-0000000029e1') > current_setting('t29.v')::bigint,
                   'moving to Sales raises the version');
 

@@ -63,6 +63,14 @@ export function departmentList(cells: string[], from: number): string[] {
   return [...seen.values()];
 }
 
+// An employee CSV line (several-departments): name, email, departments, manager email. Departments are split on
+// commas, quoted or spilling into later cells; then the last cell is the manager email when it contains @.
+export function employeeCells(r: string[]) {
+  const [name = '', mail = '', ...rest] = r.map((v) => v.trim());
+  const mgr = rest.length > 1 && rest[rest.length - 1].includes('@') ? rest[rest.length - 1] : '';
+  return { name, mail, departments: departmentList(mgr ? rest.slice(0, -1) : rest, 0), mgr };
+}
+
 export const refuse = (invalid: { line: number; reasons: string[] }[]) => {
   if (invalid.length) throw new ApiError(422, 'VALIDATION_FAILED', 'Invalid rows', { lines: invalid.map((x) => x.line), invalid });
 };

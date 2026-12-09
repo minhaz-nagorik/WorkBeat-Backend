@@ -60,7 +60,8 @@ export class InstallController {
       if (seat.seat_limit !== null && seat.used >= seat.seat_limit) throw new ApiError(403, 'SEAT_LIMIT_EXCEEDED', 'No free seat');
 
       const { rows: employees } = await c.query(
-        'SELECT id, name, email, department FROM employees WHERE company_id = app_company_id() ORDER BY name, id',
+        // the agents' picker keeps one string (several-departments): the departments joined, or null
+        "SELECT id, name, email, nullif(array_to_string(departments, ', '), '') AS department FROM employees WHERE company_id = app_company_id() ORDER BY name, id",
       );
       const data: Record<string, unknown> = { company_name: seat.name, employees };
       if (!body.employee_id) return { data };

@@ -19,10 +19,10 @@ INSERT INTO companies (id, name, slug, status, uninstall_token_hash, uninstall_t
 INSERT INTO licenses (id, company_id, key_hash, key_ciphertext, key_last4, plan, seat_limit, screenshot_tier) VALUES
   ('aaaaaaaa-0000-0000-0000-0000000030c0', 'aaaaaaaa-0000-0000-0000-000000000030', 'k30', '\x00', 'AAAA', 'starter', 5, 'standard'),
   ('bbbbbbbb-0000-0000-0000-0000000030c0', 'bbbbbbbb-0000-0000-0000-000000000030', 'l30', '\x00', 'BBBB', 'starter', 5, 'standard');
-INSERT INTO employees (id, company_id, name, email, department) VALUES
-  ('aaaaaaaa-0000-0000-0000-0000000030e1', 'aaaaaaaa-0000-0000-0000-000000000030', 'Rina', 'rina30@test.example', 'Design'),
-  ('aaaaaaaa-0000-0000-0000-0000000030e2', 'aaaaaaaa-0000-0000-0000-000000000030', 'Sami', 'sami30@test.example', 'Sales'),
-  ('bbbbbbbb-0000-0000-0000-0000000030e1', 'bbbbbbbb-0000-0000-0000-000000000030', 'Omar', 'omar30@test.example', 'Design');
+INSERT INTO employees (id, company_id, name, email, departments) VALUES
+  ('aaaaaaaa-0000-0000-0000-0000000030e1', 'aaaaaaaa-0000-0000-0000-000000000030', 'Rina', 'rina30@test.example', '{Design}'),
+  ('aaaaaaaa-0000-0000-0000-0000000030e2', 'aaaaaaaa-0000-0000-0000-000000000030', 'Sami', 'sami30@test.example', '{Sales}'),
+  ('bbbbbbbb-0000-0000-0000-0000000030e1', 'bbbbbbbb-0000-0000-0000-000000000030', 'Omar', 'omar30@test.example', '{Design}');
 INSERT INTO devices (id, company_id, employee_id, key_hash, hostname, os, os_version, arch, hardware_id, agent_version) VALUES
   ('aaaaaaaa-0000-0000-0000-0000000030d1', 'aaaaaaaa-0000-0000-0000-000000000030', 'aaaaaaaa-0000-0000-0000-0000000030e1', 'h30a', 'RINA-MBP', 'macos', '15', 'arm64', 'hw30a', '1.0.0'),
   ('bbbbbbbb-0000-0000-0000-0000000030d1', 'bbbbbbbb-0000-0000-0000-000000000030', 'bbbbbbbb-0000-0000-0000-0000000030e1', 'h30b', 'OMAR-PC', 'windows', '11', 'x64', 'hw30b', '1.0.0');

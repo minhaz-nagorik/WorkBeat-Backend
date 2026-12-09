@@ -114,7 +114,7 @@ export async function staffUser(c: Tx, req: FastifyRequest, opts: { authOnly?: b
 // An employee the caller may see: own company (RLS), and own team for a team-only role. Else 404.
 export async function employeeFor(c: Tx, u: User, id: string) {
   const { rows: [e] } = await c.query(
-    `SELECT id, name, email, department, manager_user_id FROM employees
+    `SELECT id, name, email, departments, manager_user_id FROM employees
       WHERE id = $1 AND (NOT $2 OR manager_user_id = $3)`,
     [idOrNone(id), u.team_only, u.id],
   );
