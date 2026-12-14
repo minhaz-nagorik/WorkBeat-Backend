@@ -11,7 +11,7 @@ import { ApiError, config, Db, encrypt, parse, sha256, token, Tx } from '../core
 import { cmpVersion } from '../device';
 import { baseUrl } from '../http';
 import { sendMail } from '../mail';
-import { Storage } from '../storage';
+import { setupKitPath, Storage } from '../storage';
 import { customDomain } from './company.controller';
 import { checkLines, importLines, refuse } from './csv-import';
 import { isBareHost } from './policy.controller';
@@ -427,6 +427,11 @@ export class StaffController {
       }
       return b;
     });
+    // The website serves only a published version's kit, so a version without one could not be installed from it.
+    const kit = setupKitPath(b.platform, b.version);
+    if (await this.storage.size('screenshots', kit) === null) {
+      throw new ApiError(422, 'VALIDATION_FAILED', `No setup kit uploaded at ${kit}: upload with pnpm upload-agent`, { fields: ['version'] });
+    }
     const path = packagePath(b.platform, b.version);
     const d = await this.storage.digest('agents', path);
     if (!d) throw new ApiError(422, 'VALIDATION_FAILED', `No package uploaded at agents/${path}`, { fields: ['version'] });

@@ -6,6 +6,10 @@ export type Bucket = 'screenshots' | 'agents';
 const SAFE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 // A screenshot's thumbnail sits next to it: {company}/{device}/{id}.thumb.jpg.
 export const thumbPath = (path: string) => path.replace(/\.jpg$/, '.thumb.jpg');
+// The website's Setup kit of one agent version (screenshots bucket): upload-agent writes it, publishing needs it, and
+// GET /v1/setup/{os} serves only the published version's, so the website never hands out an unpublished build.
+export const setupKitPath = (platform: 'macos' | 'windows', version: string) =>
+  `setup/${platform}/${version}/WorkBeat-Setup-${platform === 'macos' ? 'mac' : 'windows'}.zip`;
 const SAFE_NAME = /^[A-Za-z0-9._-]{1,200}$/; // download file names: safe inside a quoted header value
 const R2_TIMEOUT_MS = 5_000; // a hung R2 call fails the request instead of waiting forever
 const R2_DIGEST_TIMEOUT_MS = 5 * 60_000; // reading a whole package (up to a few hundred MB) at publish

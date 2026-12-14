@@ -5,10 +5,10 @@ import { enrollBody, licenseValidateBody, LIMITS, normaliseLicenceKey } from './
 import { ApiError, Db, fromDbError, parse, sha256, token } from './core';
 import { billingError, newestRelease } from './device';
 import { tamperAlert } from './mail';
-import { Storage } from './storage';
+import { setupKitPath, Storage } from './storage';
 import { baseUrl, tag } from './http';
 
-const SETUP_KITS = new Map([['mac', 'setup/WorkBeat-Setup-mac.zip'], ['windows', 'setup/WorkBeat-Setup-windows.zip']]);
+const SETUP_PLATFORMS = new Map<string, 'macos' | 'windows'>([['mac', 'macos'], ['windows', 'windows']]);
 
 @Controller()
 export class InstallController {
@@ -25,15 +25,21 @@ export class InstallController {
   }
 
   // public-setup-kits: the website's download buttons. The kits sit in the private screenshots bucket under
-  // setup/, so a 10-minute presigned redirect hands out only these two keys and the bucket stays closed.
+  // setup/, so a 10-minute presigned redirect hands out one key and the bucket stays closed. Only the newest
+  // published release's kit (serve-published-setup-kits): an uploaded, unpublished build never reaches the website.
   @Get('v1/setup/:os')
-  setupKit(@Param('os') os: string, @Req() req: FastifyRequest, @Res() res: FastifyReply) {
-    const path = SETUP_KITS.get(os);
-    if (!path) throw new ApiError(404, 'NOT_FOUND', 'Not found');
+  async setupKit(@Param('os') os: string, @Req() req: FastifyRequest, @Res() res: FastifyReply) {
+    const platform = SETUP_PLATFORMS.get(os);
+    if (!platform) throw new ApiError(404, 'NOT_FOUND', 'Not found');
     res.header('Access-Control-Allow-Origin', '*'); // lets the website read a 403 and show its snackbar
     // shortcut: exact IPs only, no CIDR ranges; add range matching if the office gets a block of addresses.
     const allowed = (process.env.SETUP_KIT_ALLOWED_IPS ?? '').split(',').map((ip) => ip.trim()).filter(Boolean);
     if (!allowed.includes(req.ip.replace(/^::ffff:/, ''))) throw new ApiError(403, 'FORBIDDEN', 'This IP is not recognised');
+    const rel = await this.db.tx((c) => newestRelease(c, platform)); // agent_releases has no tenant data and no RLS
+    if (!rel) throw new ApiError(404, 'NOT_FOUND', 'No published release');
+    const path = setupKitPath(platform, rel.version);
+    // Publishing needs the kit, but a release published before that rule may have none: a clean 404, never R2's error page.
+    if (await this.storage.size('screenshots', path) === null) throw new ApiError(404, 'NOT_FOUND', 'No setup kit for the published version');
     const exp = Math.floor(Date.now() / 1000) + 600; // R2 checks expiry at request start, so a slow 250 MB download still finishes
     return res.header('Cache-Control', 'no-store').redirect(this.storage.sign(baseUrl(req), 'GET', 'screenshots', path, exp), 302);
   }

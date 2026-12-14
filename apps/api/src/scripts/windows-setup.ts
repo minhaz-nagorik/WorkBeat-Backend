@@ -2,7 +2,6 @@
 // Plain Node on any OS, as the Windows agent's own checks read the same values (SetupPackageVerifier).
 import { closeSync, createReadStream, openSync, readSync, writeSync } from 'node:fs';
 
-export const WINDOWS_KIT_KEY = 'setup/WorkBeat-Setup-windows.zip'; // SETUP_KITS in install.controller.ts
 export const WINDOWS_KIT_ENTRY = 'WorkBeatSetup.exe';
 export const WINDOWS_UNINSTALLER = 'WorkBeatUninstaller.exe'; // shipped beside Setup in the kit
 

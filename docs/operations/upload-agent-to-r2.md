@@ -34,6 +34,9 @@ pkgutil --check-signature .build/pkg/WorkBeat.pkg           # must name Develope
 spctl -a -vv -t install .build/pkg/WorkBeat.pkg             # must say source=Notarized Developer ID
 ```
 
+Then build the Setup kit (`scripts/build-setup.sh`, which puts the package inside `WorkBeat Setup.app`) and zip
+the app with `ditto -c -k --sequesterRsrc --keepParent`, never `zip`. Upload that zip: a `.pkg` alone is refused.
+
 ### Windows
 
 Use the release `WorkBeatSetup.exe` from `installer/build.ps1` (it holds both MSIs). Upload only that exe, never a
@@ -47,8 +50,7 @@ From the backend, with its own R2 keys in `apps/api/.env` (on a Mac for a Mac bu
 
 ```bash
 cd WorkBeat-Backend/apps/api
-pnpm upload-agent "/path/to/WorkBeat Setup.zip" macos 1.4.0     # Mac: the Setup kit (recommended)
-pnpm upload-agent /path/to/WorkBeat.pkg macos 1.4.0             # Mac: the package alone
+pnpm upload-agent "/path/to/WorkBeat Setup.zip" macos 1.4.0     # Mac: always the Setup kit
 pnpm upload-agent /path/to/WorkBeatSetup.exe windows 1.4.0
 ```
 
@@ -58,19 +60,22 @@ pnpm upload-agent /path/to/WorkBeatSetup.exe windows 1.4.0
 | File | R2 key | Used by |
 |---|---|---|
 | the package from inside the kit | `agents/macos/{version}/WorkBeat.pkg` | existing Macs, when they update themselves |
-| the whole kit | `setup/WorkBeat-Setup-mac.zip` | new Macs, installed by IT with Setup |
+| the whole kit | `setup/macos/{version}/WorkBeat-Setup-mac.zip` | new Macs, from the website's download |
 
-The kit key is replaced on every release; the package key never is. The kit goes live for new installs
-as soon as it is uploaded, before the version is published: a new Mac then starts on it.
+A bare `WorkBeat.pkg` is refused: publishing needs the version's kit, so it could never be published.
 
 **Windows works the same way from the exe.** Keep `WorkBeatUninstaller.exe` in the same folder as
 `WorkBeatSetup.exe`. The command uploads `WorkBeatSetup.exe` to `agents/windows/{version}/WorkBeatSetup.exe` for
 existing PCs, then zips it together with `WorkBeatUninstaller.exe` (stored) and uploads the zip to
-`setup/WorkBeat-Setup-windows.zip`, the website's download for new PCs. It runs on any OS.
+`setup/windows/{version}/WorkBeat-Setup-windows.zip`, the website's download for new PCs. It runs on any OS.
+
+**Nothing uploaded reaches a computer until it is published.** The website's download
+(`GET /v1/setup/{mac|windows}`) serves only the kit of the newest *published* version, and installed agents
+update only to a published version. No key is ever replaced: a fixed build needs a new version number.
 
 The command refuses:
 
-- a version already in R2;
+- a version already in R2 (its package or its kit);
 - a package whose own version (set from `agentVersion` by `build-pkg.sh`) is not the version typed, since
   such a build would be installed three times on every Mac and then given up (`install_gave_up`);
 - a `WorkBeatSetup.exe` whose `ProductVersion` (set by `build.ps1 -Version`) is not the version typed: every PC
@@ -79,20 +84,22 @@ The command refuses:
   or not notarized: it runs the same `pkgutil` and `spctl` checks as the Mac agent, so a package every Mac
   would refuse is never uploaded and no version is spent on it;
 - a `.zip` that is not a Setup kit.
-- a `WorkBeatSetup.exe` with no `WorkBeatUninstaller.exe` beside it, before uploading anything.
+- a `WorkBeatSetup.exe` with no `WorkBeatUninstaller.exe` beside it, or an Uninstaller of another version,
+  before uploading anything;
+- a Mac `.pkg` on its own (use the Setup kit).
 
 It prints the size and SHA-256 of what it uploaded. Then tell the admin the platform and version.
 
-**Alternative, no terminal:** Cloudflare dashboard → R2 → the screenshots bucket → create the folders of
-the key exactly → Upload `WorkBeat.pkg` / `WorkBeatSetup.exe`. The dashboard limit is 300 MB per file, and it
-does not stop you replacing a published file, so check the version first.
+**Never upload by hand** (Cloudflare dashboard, scripts, the old `release-kits` steps). Only `upload-agent`
+checks that every file is the version typed; a hand-uploaded kit put a 1.0.37 build on PCs in December 2026.
 
 ---
 
 ## 3. Publish (admin)
 
 WorkBeat Admin → Agent releases → enter the platform and version → a second staff member approves.
-`422` on `version` means no file is at the key. `409` means that version is already published.
+`422` on `version` means the package or its Setup kit is not at its key.
+Once published, the website's download serves this version at once. `409` means that version is already published.
 
 Only the newest version of each platform is supported, and a release cannot be withdrawn (B41). To undo a
 bad build, upload a fixed one under a higher version and publish that: every computer moves to it.

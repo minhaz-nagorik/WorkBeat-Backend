@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { presign } from '../storage';
+import { presign, setupKitPath } from '../storage';
 
 const BASE = (process.env.BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const OUTBOX = join(process.env.STORAGE_DIR ?? './storage', 'outbox');
@@ -145,6 +145,9 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
   const bytes = Buffer.from('smoke package ' + run);
   expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 422);
   assert.equal((await fetch(r2('PUT', key), { method: 'PUT', body: bytes })).status, 200);
+  expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 422); // its website kit is missing
+  const kitKey = setupKitPath('windows', v);
+  assert.equal((await fetch(r2('PUT', kitKey), { method: 'PUT', body: Buffer.from('smoke kit') })).status, 200);
   expect(await call('POST', '/v1/staff/agent-releases/upload-url', t, { platform: 'windows', version: v }), 404);
   const [r, ...more] = expect(await call('POST', '/v1/staff/agent-releases', t, { platform: 'windows', version: v }), 201);
   assert.equal(more.length, 0, 'one release per platform');
@@ -157,7 +160,8 @@ async function staffRoutes(t: string, myId: string, adminToken?: string) {
   expect(await call('POST', `/v1/staff/agent-releases/${r.id}/withdraw`, t), 404); // releases are never withdrawn (B41)
   // The 0.0.x release stays in the smoke database (no withdraw); any real version is newer.
   await fetch(r2('DELETE', key), { method: 'DELETE' });
-  ok('agent releases: publish by version from R2, hash read by the API, minimum = version, 409 at or below current, no withdraw');
+  await fetch(r2('DELETE', kitKey), { method: 'DELETE' });
+  ok('agent releases: publish by version from R2 with its kit, hash read by the API, minimum = version, 409 at or below current, no withdraw');
 
   const email = `staff-${run}@example.test`;
   const inv = expect(await call('POST', '/v1/staff/invitations', t, { email }), 201);
